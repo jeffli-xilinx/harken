@@ -1,0 +1,59 @@
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+
+spec = importlib.util.spec_from_file_location('harken_server', Path(__file__).with_name('server.py'))
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+
+
+class TranscriptTests(unittest.TestCase):
+    def parse(self, rows, suffix=b'', **kwargs):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'session.jsonl'
+            path.write_bytes(b''.join(json.dumps(r).encode() + b'\n' for r in rows) + suffix)
+            return server.recent(path, **kwargs)
+
+    def row(self, uid, parent, role, content):
+        return {'uuid': uid, 'parentUuid': parent, 'type': role, 'message': {'content': content}}
+
+    def test_active_chain_excludes_other_branch(self):
+        rows = [self.row('a', None, 'user', 'hello'), self.row('b', 'a', 'assistant', 'old branch'), self.row('c', 'a', 'assistant', 'current')]
+        self.assertEqual([m['text'] for m in self.parse(rows)['messages']], ['hello', 'current'])
+
+    def test_tool_results_and_partial_lines_not_rendered(self):
+        rows = [self.row('a', None, 'user', 'hello'), self.row('b', 'a', 'user', [{'type': 'tool_result', 'content': 'private tool output'}]), self.row('c', 'b', 'assistant', [{'type': 'text', 'text': '<script>literal text</script>'}])]
+        result = self.parse(rows, b'{"uuid":')
+        self.assertEqual(len(result['messages']), 2)
+        self.assertEqual(result['messages'][1]['text'], '<script>literal text</script>')
+
+    def test_limit(self):
+        rows = [self.row(str(i), str(i - 1) if i else None, 'user', str(i)) for i in range(10)]
+        result = self.parse(rows, limit=3)
+        self.assertEqual([m['text'] for m in result['messages']], ['7', '8', '9'])
+        self.assertTrue(result['bounded'])
+
+    def test_sidechain_not_selected(self):
+        a = self.row('a', None, 'user', 'main')
+        b = self.row('b', None, 'user', 'side'); b['isSidechain'] = True
+        self.assertEqual([m['text'] for m in self.parse([a, b])['messages']], ['main'])
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_stale_server_does_not_hide_running_server(self):
+        listing = SimpleNamespace(returncode=0, stdout='name status\nstale running\nlive running\n')
+        agent = {'agent': 'claude', 'agent_session': {'kind': 'id', 'value': '12345678-1234-1234-1234-123456789abc'},
+                 'pane_id': 'p1', 'terminal_id': 'term1', 'cwd': '/project'}
+        with patch.object(server.subprocess, 'run', return_value=listing), patch.object(server, 'run', side_effect=[RuntimeError('stale'), {'agents': [agent]}]):
+            found = server.discover()
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]['server'], 'live')
+        self.assertEqual(found[0]['project'], '/project')
+
+
+if __name__ == '__main__':
+    unittest.main()

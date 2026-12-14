@@ -1,0 +1,40 @@
+name: Windows desktop installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ runner.temp }}\harken-target
+      CARGO_HOME: ${{ runner.temp }}\cargo-home
+      npm_config_cache: ${{ runner.temp }}\npm-cache
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Select Rust stable
+        shell: pwsh
+        run: |
+          rustup default stable
+          rustc --version
+      - name: Install desktop CLI
+        run: npm ci --ignore-scripts
+      - name: Check frontend syntax
+        run: npm run check:ui
+      - name: Test Rust backend
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Build unsigned installer
+        run: npm run desktop:build -- --ci
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: harken-windows-unsigned
+          path: ${{ runner.temp }}\harken-target\release\bundle\nsis\*.exe
+          if-no-files-found: error
+          retention-days: 14

@@ -22,7 +22,9 @@ The name reflects listening closely, especially understanding the user's speech 
 - Provide a graphical experience in the direction of T3 Code, rather than only embedding a raw terminal.
 - Remain lightweight. The user found T3 Code too heavyweight; the specific causes and measurable resource budgets remain to be defined.
 - Support a custom workflow rather than assuming Ovis's feature set is sufficient.
-- Detailed layout, navigation, and code/diff features are not yet specified.
+- Use T3 Code's GUI as a design reference; the user likes its project and thread management and wants those organizational capabilities in Harken.
+- Project/thread organization must still refer to the same underlying sessions, not introduce independently copied agent conversations.
+- Detailed management actions, layout, and code/diff features are not yet specified.
 
 ### R3. Voice input that works for the user
 
@@ -42,6 +44,42 @@ The name reflects listening closely, especially understanding the user's speech 
 - Support access over a VPN to the host running the session.
 - Account for browser microphone security requirements if a browser client is selected; a VPN alone does not make plain HTTP a secure browser context.
 - A hosted relay is not a confirmed requirement.
+
+### R6. Built-in port forwarding and automatic reconnection
+
+- Current pain point: the user accesses T3 Code through port forwarding in Termius and must manually refresh the forwarding almost every time they use it.
+- Harken must manage port forwarding itself rather than require a separately maintained Termius tunnel.
+- Automatically refresh or re-establish forwarding when it becomes stale or disconnects, without routine manual intervention.
+- Reconnect the GUI to the same underlying session after forwarding is restored; do not start a replacement agent session.
+- The first phone client targets iPhone (iOS).
+- Native versus browser-based implementation, forwarding protocol, authentication, and reconnect timing remain to be specified.
+- iOS background-execution constraints must be accounted for; continuous background tunnel operation is not yet established as feasible.
+
+### R7. Context-focused terminal-to-phone handoff
+
+- The user may work in terminal-based Herdr sessions on a VDI for an entire day, with extensive interaction, before switching to their phone.
+- On the phone, provide the context of what they were last working on without requiring them to load or read the entire day's conversation.
+- This is a presentation/handoff requirement: preserve the same underlying session and its context rather than clearing, compacting, or replacing it just to simplify the phone view.
+- Show recent exchanges on the phone; a generated catch-up summary is not required. The number of exchanges or size of the recent window remains to be specified.
+- Phone-originated interactions, including submitted prompts and resulting agent responses, must also appear in the original Herdr pane on the VDI as they happen, not only after switching back to the VDI.
+- The Herdr pane must retain the full session history across terminal and phone use; the phone's limited recent-history view must not limit what appears in the pane.
+- Whether and how to retrieve older history on demand on the phone remains to be specified.
+
+### R8. Windows-first delivery and hosted Apple builds
+
+- Get an app working on Windows 11 first to validate core functionality before moving to iPhone.
+- Include project/thread organization, existing-session interaction, and built-in forwarding/reconnection in the Windows prototype.
+- iPhone remains the first phone target, but is the second client milestone rather than the first implementation target.
+- Use GitHub Actions hosted macOS runners for later Apple/Xcode builds and automated simulator tests; a personal Mac is not a build prerequisite.
+- Signed iPhone distribution requires Apple signing/provisioning setup; real-device testing is still required for sleep, VPN, and network recovery.
+
+### R9. Existing VDI sessions are the starting point
+
+- The user starts from an already-running Herdr server and terminal sessions on the VDI; Harken attaches to that existing work.
+- Automatic companion startup is not required. Do not launch a companion, Herdr server, or agent implicitly as part of discovery.
+- The GUI must discover running Herdr servers and their Claude sessions on the connected VDI, rather than requiring users to enter each Claude session UUID manually.
+- Also discover running Claude Code sessions outside Herdr where possible; distinguish discoverable/readable sessions from those with a supported control path. Plain-terminal attachment remains an unresolved integration capability, not assumed equivalent to Herdr.
+- Discovery is limited to sessions accessible to the authenticated user; it does not authorize reading every discovered transcript or sending input. Present selection/access controls and clearly mark unsupported sessions.
 
 ## 3. Proposed behavior, not yet approved
 
@@ -77,8 +115,8 @@ The name reflects listening closely, especially understanding the user's speech 
 
 ## 4. Integration questions to resolve
 
-- Which hosts and operating systems must be supported initially?
-- Is the first client a browser app, desktop app, mobile app, or a combination?
+- Windows 11 is the first app target, followed by iPhone. Which additional host operating systems must be supported beyond the current VDI?
+- Which desktop implementation best meets the Windows-first requirements while preserving a reusable host protocol for iPhone?
 - How will Harken discover sessions and associate each live process or terminal with its transcript?
 - What access is available for sessions launched outside Herdr, including plain terminals and other multiplexers?
 - What is the input/control interface for an already-running session? Transcript access alone does not establish an interactive control channel.
