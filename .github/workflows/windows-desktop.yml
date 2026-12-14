@@ -10,11 +10,13 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 45
-    env:
-      CARGO_TARGET_DIR: ${{ runner.temp }}\harken-target
-      CARGO_HOME: ${{ runner.temp }}\cargo-home
-      npm_config_cache: ${{ runner.temp }}\npm-cache
     steps:
+      - name: Configure temporary build paths
+        shell: pwsh
+        run: |
+          "CARGO_TARGET_DIR=$env:RUNNER_TEMP\harken-target" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:RUNNER_TEMP\cargo-home" >> $env:GITHUB_ENV
+          "npm_config_cache=$env:RUNNER_TEMP\npm-cache" >> $env:GITHUB_ENV
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
