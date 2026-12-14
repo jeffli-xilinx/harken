@@ -128,7 +128,7 @@ fn route(path: &str) -> Result<(), String> {
     if path == "/api/threads" {
         return Ok(());
     }
-    if let Some(query) = path.strip_prefix("/api/messages?") {
+    if let Some(query) = path.strip_prefix("/api/messages?").or_else(|| path.strip_prefix("/api/submission?")) {
         let fields: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();
         if fields.len() == 1
             && fields[0].0 == "thread"
@@ -259,10 +259,30 @@ async fn get_json(path: String, state: tauri::State<'_, Backend>) -> Result<Valu
         }
     }
 }
+#[tauri::command]
+async fn send_prompt(thread: String, request_id: String, text: String, state: tauri::State<'_, Backend>) -> Result<Value, String> {
+    if thread.len() != 64 || !thread.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        || request_id.len() != 36 || !request_id.bytes().enumerate().all(|(i,c)| if [8,13,18,23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() && !c.is_ascii_uppercase() })
+        || text.trim().is_empty() || text.len() > 32768 || text.trim_start().starts_with(['/', '<'])
+        || text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+        return Err("Invalid bounded plain-text submission.".into());
+    }
+    let state = state.0.lock().await;
+    let connection = state.as_ref().ok_or("Connect first. Nothing sent.")?;
+    if connection.child.is_none() { return Err("Disconnected. Nothing sent; reconnect explicitly.".into()); }
+    // Fixed endpoint, one attempt, never restart/reconnect-and-send.
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client.")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/send", connection.port))
+        .bearer_auth(&connection.token)
+        .json(&serde_json::json!({"thread":thread,"request_id":request_id,"text":text}))
+        .send().await.map_err(|_| "Delivery unknown. Inspect submission status; do not resend.")?;
+    if !response.status().is_success() { return Err("Submission not confirmed. Inspect status; do not resend.".into()); }
+    response.json().await.map_err(|_| "Delivery unknown. Inspect status; do not resend.".into())
+}
 fn main() {
     tauri::Builder::default()
         .manage(Backend::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, get_json])
+        .invoke_handler(tauri::generate_handler![connect, disconnect, get_json, send_prompt])
         .build(tauri::generate_context!())
         .expect("Cannot initialize Harken")
         .run(|app, event| {

@@ -2,13 +2,13 @@
 
 Lightweight graphical companion for existing terminal agent sessions.
 
-## Working read-only preview
+## Working GUI preview
 
-The first executable slice is a dependency-free browser GUI and Python host companion. It displays projects, threads, and recent exchanges from explicitly allowed live Herdr/Claude sessions. It polls for saved messages every three seconds and retries connection failures. It does not create agents, send prompts, edit transcripts, or manage SSH forwarding yet.
+The first executable slice is a dependency-free browser GUI and Python host companion. It displays projects, threads, and recent exchanges from explicitly allowed live Herdr/Claude sessions. It polls for saved messages every three seconds and retries connection failures. It does not create agents or edit transcripts. Sending is read-only by default; coordinated live submission requires explicit companion opt-in described below. Browser forwarding remains manual; the desktop source owns its SSH tunnel.
 
 A Tauri Windows desktop implementation is now included: bundled GUI, native connection form, app-managed SSH forwarding, and authenticated companion access. Its browser and mocked desktop-bridge interactions have been exercised in Chrome on Linux. Windows cross-target Rust type-checking passed, including generated Tauri configuration. An actual Windows installer has NOT yet been linked, built, or run. Use the manual Windows Actions workflow after pushing the source with explicit authorization.
 
-See [Windows setup](docs/windows-quickstart.md). The initial desktop tunnel supports directly reachable hostnames and default SSH keys/agent, not SSH config aliases/jump hosts. Sending stays disabled.
+See [Windows setup](docs/windows-quickstart.md). The initial desktop tunnel supports directly reachable hostnames and default SSH keys/agent, not SSH config aliases/jump hosts. Model changes and approvals remain disabled.
 
 ### Run on the session host
 
@@ -47,7 +47,19 @@ No third-party runtime Python or JavaScript packages are required. Browser smoke
 
 ## Safety limitation
 
-Herdr's current input interface does not expose atomic expected-session guards or structured draft detection. The composer is deliberately disabled. Do not work around it with raw keys or transcript writes. See `docs/integration-findings.md`.
+Herdr's current input interface does not expose atomic expected-session guards or structured draft detection. Strict safe submission remains unresolved. User-approved coordinated LIVE mode is available as a narrower, explicitly acknowledged operation:
+
+```sh
+python -B -I server.py --discover --enable-send --state-dir "/scratch/$USER/harken-state"
+```
+
+Prefer persistent host-local scratch outside HOME over NFS for faster state I/O. Keep the state directory outside temporary cleanup; scratch is not shared between hosts or guaranteed backed up. The directory must be owned by you with mode 0700; a missing directory is created privately. The SQLite journal contains prompt text and must be treated as sensitive. Keep the same journal across companion restarts; deleting/replacing it loses duplicate and pending-request protection.
+
+Open the companion's newly printed URL, select an idle/done session, and acknowledge the coordinated-control warning. Do not type in, replace, restart, or drive the same pane from another controller while submitting. Exact identity is rechecked immediately before dispatch, but there is still a race until Herdr accepts the input. This is NOT fully safe concurrent control.
+
+Click Send once. Busy/blocked/unknown agents, slash commands, control characters, and oversized prompts are rejected. The durable journal records intent before dispatch and never automatically retries. `submitted` means CLI acknowledgment, `observed` means exact user-text transcript evidence, and neither means the agent completed the work. Uncertain delivery remains blocked; inspect the original terminal, do not resubmit or delete the journal to bypass it. The current version has no manual reconciliation UI for requests that cannot be matched.
+
+No live prompts were injected during implementation tests. See `docs/guarded-submission.md` for the unresolved strict-safety boundary.
 
 ## Planning
 

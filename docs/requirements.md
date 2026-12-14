@@ -22,7 +22,10 @@ The name reflects listening closely, especially understanding the user's speech 
 - Provide a graphical experience in the direction of T3 Code, rather than only embedding a raw terminal.
 - Remain lightweight. The user found T3 Code too heavyweight; the specific causes and measurable resource budgets remain to be defined.
 - Support a custom workflow rather than assuming Ovis's feature set is sufficient.
-- Use T3 Code's GUI as a design reference; the user likes its project and thread management and wants those organizational capabilities in Harken.
+- Keep the GUI as close to T3 Code as possible, not merely loosely inspired by it. The user likes its project and thread management and wants those organizational capabilities in Harken.
+- Match T3 Code's layout, spacing, sidebar/thread organization, composer, and searchable provider/model picker interactions where applicable. Do not substitute plain native dropdowns for its picker design.
+- Prefer extracting reusable T3 UI code with license attribution over independently redesigning equivalent controls. Keep Harken branding and the same-live-session integration; visual fidelity does not authorize adopting a replacement agent runtime.
+- Represent unsupported operations through disabled controls and clear explanations while preserving the familiar layout. Do not show invented selectable models or imply unimplemented provider support.
 - Project/thread organization must still refer to the same underlying sessions, not introduce independently copied agent conversations.
 - Detailed management actions, layout, and code/diff features are not yet specified.
 
@@ -80,6 +83,24 @@ The name reflects listening closely, especially understanding the user's speech 
 - The GUI must discover running Herdr servers and their Claude sessions on the connected VDI, rather than requiring users to enter each Claude session UUID manually.
 - Also discover running Claude Code sessions outside Herdr where possible; distinguish discoverable/readable sessions from those with a supported control path. Plain-terminal attachment remains an unresolved integration capability, not assumed equivalent to Herdr.
 - Discovery is limited to sessions accessible to the authenticated user; it does not authorize reading every discovered transcript or sending input. Present selection/access controls and clearly mark unsupported sessions.
+
+### R10a. Coordinated live-session submission
+
+- User approved enabling submission for live sessions without a disposable-session test on 2026-12-14, accepting the current integration's residual races.
+- Present this as coordinated control, not atomic safe submission. The user must not type in or replace the same terminal pane during GUI submission.
+- Require explicit companion opt-in; read-only remains available. Preserve exact session identity checks, busy/blocked rejection, durable request deduplication, and no automatic resend on uncertainty.
+- Do not interpret this approval as permission for the implementation agent to inject arbitrary test prompts into live sessions, approve tools, change models, interrupt work, or bypass permission prompts.
+
+### R10. Selectable CLI and model
+
+- Support selectable coding CLIs, including Claude Code and Codex, with an extensible provider/adapter boundary for others.
+- Provide CLI and model selectors in the style of T3 Code rather than inventing a different interaction pattern.
+- Populate model choices from the selected CLI's supported/configured capabilities where available; do not assume every CLI supports every model or hard-code a universal model list.
+- For an attached running session, display its actual CLI and current model when verifiable. Show unknown/unavailable explicitly rather than a guessed default.
+- Selecting another CLI must not silently replace, restart, or fork the attached session. Distinguish selecting an existing session from starting a new one; new-session launch behavior remains to be specified.
+- Apply a model change to an existing session only through a supported, safe control operation; do not inject slash commands into an unverified terminal input state.
+- Evaluate reuse of T3 Code's components, interaction patterns, and provider integrations with license/version checks before implementing equivalents. Reuse must preserve Harken's same-live-session and terminal-history requirements.
+- This expands the earlier Claude-only scope. It does not establish that Codex discovery, transcript access, or safe control is already implemented.
 
 ## 3. Proposed behavior, not yet approved
 
@@ -153,7 +174,7 @@ The name reflects listening closely, especially understanding the user's speech 
 
 - A replacement terminal multiplexer or agent runtime.
 - A full IDE or a complete T3 Code clone.
-- Support for agents other than Claude Code.
+- Arbitrary CLI support beyond the initial Claude Code/Codex targets; additional adapters are capability-dependent.
 - Hosted relay infrastructure or public internet exposure.
 - Fully hands-free operation or automatic voice-prompt submission.
 - Any particular speech provider, frontend framework, or session bridge implementation.

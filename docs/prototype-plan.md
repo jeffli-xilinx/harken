@@ -43,6 +43,15 @@ Proposed prototype defaults, not new product commitments:
 
 These choices are candidates to validate, not claims about existing Herdr or Claude Code capabilities.
 
+## CLI/model selection scope update
+
+- The user now requires selectable CLIs (Claude Code, Codex, extensible to others) and models, using T3 Code's interaction style. This supersedes the initial Claude-only product scope, not the current adapter's implementation limits.
+- Reuse assessment is recorded in docs/t3-code-reuse.md against a pinned upstream source commit and actual root MIT license. The user subsequently requested close UI fidelity, not a loose interpretation. Adapt the searchable two-column provider/model picker, compact project/thread sidebar, and composer layout while keeping Harken branding and same-session semantics. Retain notices for reused source; do not import T3's process-owning runtime merely to reuse presentation.
+- Add capability-driven CLI/model metadata and selectors. For existing threads the CLI is attached identity, not a freely interchangeable runtime. A CLI change must select another session or enter a separately defined new-session flow, never silently replace the running agent.
+- Model switching requires verified current state and safe CLI-specific control; unknown state or unsupported control stays explicitly unavailable.
+- Codex discovery/transcripts/control need their own adapter and validation; generalizing labels alone does not implement support.
+- Preserve a manually started companion and existing VDI-first workflow. No implicit agent launches or provider credentials requested merely to populate the UI.
+
 ## Existing-session discovery clarification
 
 - An already-running Herdr server on the VDI is the user's starting point. Automatic companion startup is not required; discovery must not implicitly start servers or agents.

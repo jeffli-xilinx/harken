@@ -53,10 +53,22 @@ The initial desktop view intentionally renders external links non-clickable unti
 
 HTTP/health failures trigger a delayed tunnel recovery attempt. An SSH process that exits during reconnection requires an explicit reconnect, since this first version cannot reliably distinguish authentication/host-key failures from other SSH exits. This is deliberately conservative; completely unattended recovery for all network scenarios is not yet verified.
 
+## Enable coordinated live submission
+
+On the VDI, stop your own companion and start it manually with a persistent private directory on host-local scratch (preferred over NFS for state I/O):
+
+```sh
+python -B -I server.py --discover --enable-send --state-dir "/scratch/$USER/harken-state"
+```
+
+Use the new token URL in the browser, or reconnect the rebuilt desktop app with the new token. Existing published installers do not contain unpushed submission changes. The state directory must be user-owned mode 0700; preserve its sensitive prompt journal across restarts. Keep this directory outside temporary cleanup and reuse it on this VDI. Scratch is host-local, not shared or backed up like NFS. If the journal is lost or you move hosts, inspect unresolved delivery in the original terminal before submitting again; duplicate protection cannot survive loss of its state.
+
+Select an idle/done session, acknowledge the coordinated-control warning, type a prompt and click Send. Do not type in or replace that pane, or use another controller, during submission. Herdr still lacks atomic identity/draft guards: this is coordinated mode, not fully safe concurrent control. Approvals, slash commands, and model changes remain unsupported. Pending/unknown delivery blocks further sends and is never automatically replayed. Check the terminal if uncertainty persists; do not bypass the journal by deleting it.
+
 ## Current integration limits
 
 - Discovery covers Herdr-recognized Claude sessions. Running Claude processes outside Herdr are not yet discovered or attachable.
-- Prompt sending and approvals remain disabled.
+- Sending is read-only by default. Coordinated LIVE mode is an explicit opt-in (see below); model changes and approvals remain disabled.
 - Recent transcript records update periodically; this is not token streaming.
 - Terminal history is not modified or cleared.
 - Do not run a separate manual forward on an app-owned local port; the app should select/manage its own tunnel endpoint.
