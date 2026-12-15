@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -194,6 +195,8 @@ class SubmissionJournal:
             if 'last_request' not in columns:
                 db.execute('ALTER TABLE queues ADD COLUMN last_request TEXT')
                 db.execute('ALTER TABLE queues ADD COLUMN busy_seen INTEGER NOT NULL DEFAULT 0')
+            if 'continue_when_disconnected' not in columns:
+                db.execute('ALTER TABLE queues ADD COLUMN continue_when_disconnected INTEGER NOT NULL DEFAULT 1')
             db.execute('CREATE TABLE IF NOT EXISTS queue_items (id TEXT PRIMARY KEY, thread TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL)')
             db.execute("UPDATE queues SET paused=1, reason='Companion restarted; explicit resume required', heartbeat=0")
 
@@ -209,18 +212,20 @@ class SubmissionJournal:
             value.pop('session_key', None)
             if not unresolved and value.get('last_request') and not value.get('busy_seen') and not value['paused']:
                 value['reason'] = 'Waiting to observe previous turn working then idle; receipt alone is insufficient'
-            if time.time() - value['heartbeat'] > 10:
+            if not value.get('continue_when_disconnected', True) and time.time() - value['heartbeat'] > 10:
                 value.update(paused=True, reason='Client disconnected; explicit resume required')
             return dict(value, items=items)
 
-    def queue_action(self, payload, agents):
+    def queue_action(self, payload, agents, *, internal=False):
         if not isinstance(payload, dict):
             raise ValueError('Expected queue object')
         action = payload.get('action')
         fields = {'enqueue': {'item_id', 'text'}, 'edit': {'item_id', 'text'}, 'remove': {'item_id'},
-                  'resume': set(), 'pause': set(), 'sendnext': set(), 'tick': set()}
+                  'resume': set(), 'pause': set(), 'sendnext': set(), 'tick': set(), 'configure': {'background'}}
         if action not in fields or set(payload) != {'action', 'thread'} | fields[action]:
             raise ValueError('Invalid queue action')
+        if action == 'configure' and type(payload['background']) is not bool:
+            raise ValueError('Background must be a boolean')
         thread = payload['thread']
         if not isinstance(thread, str) or not re.fullmatch('[a-f0-9]{64}', thread):
             raise ValueError('Invalid thread')
@@ -242,7 +247,7 @@ class SubmissionJournal:
                     db.execute('INSERT INTO queues (thread,session_key,paused,reason,heartbeat) VALUES (?,?,0,?,?)', (thread, agent['session'], 'Ready', time.time()))
                     q = db.execute('SELECT * FROM queues WHERE thread=?', (thread,)).fetchone()
                 unsafe = not agent or agent['session'] != q['session_key'] or sum(a['session'] == q['session_key'] for a in agents) != 1
-                reason = 'Identity changed or ambiguous' if unsafe else 'Client disconnected; explicit resume required' if time.time() - q['heartbeat'] > 10 else 'Approval or uncertain agent status' if agent['status'] not in ('idle', 'done', 'working', 'running') else None
+                reason = 'Identity changed or ambiguous' if unsafe else 'Client disconnected; explicit resume required' if not q['continue_when_disconnected'] and time.time() - q['heartbeat'] > 10 else 'Approval or uncertain agent status' if agent['status'] not in ('idle', 'done', 'working', 'running') else None
                 pending = db.execute("SELECT * FROM requests WHERE (thread=? OR session_key=? OR session_key='') AND state IN ('unknown','submitted')", (thread, q['session_key'])).fetchone()
                 pending = self.reconcile(db, pending)
                 if agent and agent['status'] in ('working', 'running'):
@@ -274,13 +279,15 @@ class SubmissionJournal:
                             db.execute('UPDATE queue_items SET text=? WHERE id=?', (payload['text'], payload['item_id']))
                         else:
                             db.execute("UPDATE queue_items SET state='removed' WHERE id=?", (payload['item_id'],))
+                if action == 'configure':
+                    db.execute('UPDATE queues SET continue_when_disconnected=? WHERE thread=?', (int(payload['background']), thread))
                 if action == 'pause':
                     db.execute("UPDATE queues SET paused=1, reason='Paused by user' WHERE thread=?", (thread,))
                 if action == 'resume' and not unsafe and agent['status'] in ('idle', 'done', 'working', 'running') and not (pending and pending['state'] == 'unknown'):
                     # A crash after claiming is intentionally not replayable, even without a request row.
                     if not db.execute("SELECT 1 FROM queue_items WHERE thread=? AND state='claimed'", (thread,)).fetchone():
                         db.execute("UPDATE queues SET paused=0, reason='Ready' WHERE thread=?", (thread,))
-                if action in ('tick', 'resume', 'enqueue'):
+                if not internal and action in ('tick', 'resume', 'enqueue'):
                     db.execute('UPDATE queues SET heartbeat=? WHERE thread=?', (time.time(), thread))
                 q = db.execute('SELECT * FROM queues WHERE thread=?', (thread,)).fetchone()
                 item = None
@@ -431,6 +438,44 @@ class SubmissionJournal:
             return self.public(db.execute('SELECT * FROM requests WHERE request_id=?', (rid,)).fetchone())
 
 
+class QueueScheduler:
+    """Companion-owned drain; browser requests are not required for progression."""
+    def __init__(self, journal, discover_agents, interval=2):
+        self.journal = journal
+        self.discover_agents = discover_agents
+        self.interval = interval
+        self.stopped = threading.Event()
+        self.worker = threading.Thread(target=self._run, name='queue-drain', daemon=True)
+
+    def drain_once(self):
+        with self.journal.lock, self.journal.connect() as db:
+            threads = [r['thread'] for r in db.execute('SELECT thread FROM queues WHERE paused=0')]
+        if not threads:
+            return
+        agents = self.discover_agents()
+        for thread in threads:
+            if self.stopped.is_set():
+                break
+            try:
+                self.journal.queue_action({'action': 'tick', 'thread': thread}, agents, internal=True)
+            except Exception:
+                logging.getLogger(__name__).warning('Queue drain unavailable; no automatic retry of claimed items')
+
+    def _run(self):
+        while not self.stopped.wait(self.interval):
+            try:
+                self.drain_once()
+            except Exception:
+                logging.getLogger(__name__).warning('Queue discovery unavailable')
+
+    def start(self):
+        self.worker.start()
+
+    def stop(self):
+        self.stopped.set()
+        self.worker.join()
+
+
 def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
     journal = SubmissionJournal(state_dir) if enable_send else None
     token = secrets.token_urlsafe(32)
@@ -533,6 +578,8 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
                 except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.TimeoutExpired):
                     return self.reply(503, {'error': 'Session data temporarily unavailable'})
             files = {'/': ('index.html', 'text/html; charset=utf-8'),
+                     '/favicon.svg': ('favicon.svg', 'image/svg+xml'),
+                     '/favicon.png': ('favicon.png', 'image/png'),
                      '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
                      '/vendor/marked.js': ('vendor/marked.js', 'text/javascript; charset=utf-8'),
                      '/vendor/purify.js': ('vendor/purify.js', 'text/javascript; charset=utf-8'),
@@ -545,7 +592,17 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     print(f'Harken companion: http://127.0.0.1:{server.server_port}/#token={token}', flush=True)
     print(('Discovery enabled for this user: select a thread to read its transcript.' if discover_all else 'Only explicitly allowed sessions are exposed.') + (' Coordinated sending enabled: NOT fully safe; no atomic identity/draft guard. Avoid terminal typing and other controllers.' if journal else ' Sending is disabled.'), flush=True)
-    server.serve_forever()
+    scheduler = QueueScheduler(journal, lambda: [a for a in discover() if discover_all or a['session'] in allowed]) if journal else None
+    try:
+        if scheduler:
+            scheduler.start()
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if scheduler:
+            scheduler.stop()
+        server.server_close()
 
 
 if __name__ == '__main__':

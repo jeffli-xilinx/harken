@@ -52,6 +52,7 @@ The name reflects listening closely, especially understanding the user's speech 
 ### R4. Voice output
 
 - Include read-back of agent responses.
+- Dictation and read-back are core cross-client capabilities, including the Windows desktop app, browser, and eventual iPhone client, not optional browser-only extras. Use the same companion speech backend and equivalent controls where possible; document actual platform permission/runtime limits and verify each client rather than advertising unsupported parity.
 - Provide per-response read-aloud, global Stop, and optional automatic reading of newly completed assistant text; skip code/tool logs by default and never read historical messages on enable/load.
 - Prefer local browser voices and expose unavailable voice support explicitly. Do not silently route response text to cloud TTS.
 
@@ -132,6 +133,7 @@ The name reflects listening closely, especially understanding the user's speech 
 - Automatically dispatch only to the pinned same session when idle and prior delivery is confirmed. Pause for approval/blocked state, connection loss, uncertain delivery, or changed identity.
 - Exclude slash commands from the queue; context/session-changing commands remain explicit actions.
 - Store queue state in the companion's existing private scratch-backed journal. Recover queues paused after companion restart until explicit Resume.
+- Revised policy: resumed queues can drain on the companion independently of selected browser thread or client connectivity, with an explicit per-queue background-drain setting. Browser disconnect alone must not pause queues configured to continue. Existing paused queues require Resume; never silently replay them.
 - Preserve durable at-most-once dispatch accounting and existing coordinated-control warnings; queueing does not remove underlying terminal draft/input races.
 
 ### R10. Selectable CLI and model

@@ -1,10 +1,12 @@
 # Composer Dictation
 
-Browser-first MVP. Open the companion on localhost (including an SSH localhost
-forward) or a supported secure browser origin. The companion currently accepts
-same-origin localhost HTTP POSTs only. Remote plain HTTP cannot record a mic.
-Native Tauri dictation is explicitly disabled; no native microphone support is
-claimed.
+The browser and native Windows Tauri UI share composer dictation and readback
+controls, gated by actual browser/WebView APIs and user microphone permission.
+Open the browser companion on localhost (including an SSH localhost forward).
+Remote plain HTTP cannot record a mic. Native transcription uses a fixed,
+authenticated Rust IPC bridge over the existing SSH tunnel, not frontend HTTP.
+Windows microphone capture and local speech voices are runtime-unverified;
+see [Voice Platforms](voice-platforms.md) for the capability and test matrix.
 
 ## Free local CPU setup
 

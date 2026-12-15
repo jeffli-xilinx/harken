@@ -125,7 +125,7 @@ fn start(connection: &mut Connection) -> Result<(), String> {
 }
 
 fn route(path: &str) -> Result<(), String> {
-    if path == "/api/threads" {
+    if path == "/api/threads" || path == "/api/dictation/providers" {
         return Ok(());
     }
     if let Some(query) = path.strip_prefix("/api/messages?").or_else(|| path.strip_prefix("/api/submission?")).or_else(|| path.strip_prefix("/api/queue?")) {
@@ -296,10 +296,12 @@ async fn queue_action(payload: Value, state: tauri::State<'_, Backend>) -> Resul
     let extras: &[&str] = match action {
         "enqueue" | "edit" => &["item_id", "text"],
         "remove" => &["item_id"],
+        "configure" => &["background"],
         "resume" | "pause" | "sendnext" | "tick" => &[],
         _ => return Err("Unsupported queue action".into()),
     };
     if object.len() != 2 + extras.len() || object.keys().any(|k| k != "action" && k != "thread" && !extras.contains(&k.as_str())) { return Err("Invalid queue fields".into()); }
+    if action == "configure" && !payload["background"].is_boolean() { return Err("Background must be a boolean".into()); }
     let thread = payload["thread"].as_str().ok_or("Invalid thread")?;
     if thread.len() != 64 || !thread.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) { return Err("Invalid thread".into()); }
     if extras.contains(&"item_id") {
@@ -318,10 +320,46 @@ async fn queue_action(payload: Value, state: tauri::State<'_, Backend>) -> Resul
     if !response.status().is_success() { return Err("Queue action unconfirmed; inspect status".into()); }
     response.json().await.map_err(|_| "Queue response unknown; inspect status".into())
 }
+#[tauri::command]
+async fn dictation_transcribe(payload: Value, state: tauri::State<'_, Backend>) -> Result<Value, String> {
+    // Bound IPC before serialization; the companion validates encoding, decoded
+    // audio size, provider/MIME allowlists and vocabulary again before processing.
+    let object = payload.as_object().ok_or("Invalid dictation object")?;
+    let fields = ["provider", "audio_base64", "mime", "vocabulary", "context"];
+    if object.len() != fields.len() || object.keys().any(|k| !fields.contains(&k.as_str())) {
+        return Err("Invalid dictation fields".into());
+    }
+    let audio = payload["audio_base64"].as_str().ok_or("Invalid audio encoding")?;
+    let vocabulary = payload["vocabulary"].as_str().ok_or("Invalid vocabulary")?;
+    if audio.is_empty() || audio.len() > ((10 * 1024 * 1024 + 2) / 3) * 4
+        || payload["provider"].as_str().map_or(true, |p| !["local", "openai", "deepgram"].contains(&p))
+        || payload["mime"].as_str().map_or(true, |m| !["audio/webm", "audio/mp4", "audio/ogg"].contains(&m))
+        || !payload["context"].is_boolean() || vocabulary.len() > 1000
+        || vocabulary.split_whitespace().count() > 80
+        || vocabulary.chars().any(|c| c < ' ' && c != '\n') {
+        return Err("Invalid bounded dictation request".into());
+    }
+    let body = serde_json::to_vec(&payload).map_err(|_| "Invalid dictation JSON")?;
+    if body.len() > 14 * 1024 * 1024 { return Err("Dictation body exceeds 14 MiB".into()); }
+    let state = state.0.lock().await;
+    let connection = state.as_ref().ok_or("Connect first. Nothing transcribed.")?;
+    if connection.child.is_none() { return Err("Disconnected. Reconnect explicitly.".into()); }
+    let port = connection.port;
+    let token = connection.token.clone();
+    drop(state); // Keep polling and explicit disconnect responsive during transcription.
+    // One fixed authenticated POST, no redirects, proxy, reconnect or retry.
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(110)).build().map_err(|_| "Cannot create HTTP client")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/dictation", port))
+        .bearer_auth(&token).header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body).send().await.map_err(|_| "Transcription not confirmed; no automatic retry.")?;
+    if !response.status().is_success() { return Err("Transcription failed; check companion provider configuration. No automatic retry.".into()); }
+    response.json().await.map_err(|_| "Invalid transcription response; no automatic retry.".into())
+}
 fn main() {
     tauri::Builder::default()
         .manage(Backend::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, get_json, send_prompt, queue_action])
+        .invoke_handler(tauri::generate_handler![connect, disconnect, get_json, send_prompt, queue_action, dictation_transcribe])
         .build(tauri::generate_context!())
         .expect("Cannot initialize Harken")
         .run(|app, event| {

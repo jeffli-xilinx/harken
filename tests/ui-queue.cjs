@@ -15,13 +15,18 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN || '/usr/bin/google-chrome',headless:true,args:['--no-sandbox'],env:{...process.env,HOME:home}});
   try {
     const page = await browser.newPage(), thread = 'a'.repeat(64), actions = [], errors=[];
-    const queue={paused:true,reason:'Recovered; resume required',items:[]};
+    const queue={continue_when_disconnected:true,paused:true,reason:'Recovered; resume required',items:[]};
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/api/**', async route => {
       const req=route.request(), url=new URL(req.url()); let data;
       if (req.method()==='POST') {
         assert.equal(url.pathname,'/api/queue');
         const p=req.postDataJSON(); actions.push(p.action);
+        if(p.action==='configure') {
+          assert.deepEqual(Object.keys(p).sort(), ['action','background','thread']);
+          assert.equal(typeof p.background,'boolean');
+          queue.continue_when_disconnected=p.background;
+        }
         if(p.action==='enqueue') queue.items.push({id:p.item_id,text:p.text,state:'queued'});
         if(p.action==='edit') queue.items.find(i=>i.id===p.item_id).text=p.text;
         if(p.action==='remove') queue.items=queue.items.filter(i=>i.id!==p.item_id);
@@ -42,6 +47,15 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
     await page.getByText('Queued fixture prompt',{exact:true}).waitFor();
     assert.equal(await page.locator('#prompt').inputValue(),'');
     assert.deepEqual(actions,['enqueue']);
+    const background=page.getByLabel('Continue when disconnected');
+    assert.equal(await background.isChecked(),true);
+    await background.uncheck();
+    await page.waitForFunction(()=>!document.querySelector('#prompt-queue input').disabled);
+    assert.equal(queue.continue_when_disconnected,false);
+    await background.check();
+    await page.waitForFunction(()=>!document.querySelector('#prompt-queue input').disabled);
+    assert.equal(queue.continue_when_disconnected,true);
+    assert.equal(queue.paused,true); // configuration must not resume
     await page.getByRole('button',{name:'Edit',exact:true}).click();
     await page.getByLabel('Edit queued prompt').fill('Edited fixture');
     await page.waitForTimeout(3300);

@@ -152,6 +152,12 @@ function renderQueue() {
   queuePanel.hidden = !queueEnabled || !q || (!q.items?.length && !saved('enqueueUnknown', selected));
   if (queuePanel.hidden) return;
   if (saved('enqueueUnknown', selected)) { const warning = document.createElement('p'); warning.textContent = 'Enqueue unconfirmed. Draft preserved. Do not enqueue again; inspect status.'; queuePanel.append(warning); }
+  const backgroundLabel = document.createElement('label');
+  const background = document.createElement('input'); background.type = 'checkbox';
+  background.checked = q.continue_when_disconnected === 1 || q.continue_when_disconnected === true;
+  background.disabled = queueBusy;
+  background.onchange = () => queueAction('configure', {background:background.checked});
+  backgroundLabel.append(background, 'Continue when disconnected'); queuePanel.append(backgroundLabel);
   const heading = document.createElement('div'); heading.textContent = 'Prompt queue / ' + (q.paused ? 'Paused: ' + q.reason : 'FIFO / ' + (q.reason || 'Ready')); queuePanel.append(heading);
   for (const [label, action] of [[q.paused ? 'Resume' : 'Pause', q.paused ? 'resume' : 'pause'], ['Send next', 'sendnext']]) {
     const button = document.createElement('button'); button.textContent = label; button.type = 'button';
@@ -598,13 +604,16 @@ async function refresh() {
           const data = await api('/api/queue?thread=' + encodeURIComponent(id));
           if (id !== selected) return;
           queues.set(id, data.queue);
-          if (saved('queueDisconnected', id)) { await queueAction('pause'); save('queueDisconnected', id, null); }
+          if (saved('queueDisconnected', id)) {
+            if (!data.queue.continue_when_disconnected) await queueAction('pause');
+            save('queueDisconnected', id, null);
+          }
           const uncertain = saved('enqueueUnknown', id);
           if (uncertain && data.queue.items?.some(i => i.id === uncertain.item_id && i.text === uncertain.text)) {
             save('enqueueUnknown', id, null);
             if ($('prompt').value === uncertain.text) { drafts.set(id, ''); save('draft', id, ''); $('prompt').value = ''; }
           }
-          // Only an active connected client drives POST ticks; GET never dispatches.
+          // POST ticks maintain client presence; the companion also drains all resumed queues. GET never dispatches.
           if (!sending && !queueBusy && !queues.get(id)?.paused && !saved('queueDisconnected', id) && !saved('enqueueUnknown', id) && submissions.get(id)?.state !== 'unknown') await queueAction('tick');
         }
         composer();
@@ -663,7 +672,7 @@ async function refresh() {
     for (const badge of document.querySelectorAll('.badge')) badge.textContent = sendEnabled ? 'Coordinated LIVE' : 'Read only';
   } catch (error) {
     if (handsfree) stopHandsfree();
-    if (selected && queueEnabled) save('queueDisconnected', selected, true);
+    if (selected && queueEnabled && !queues.get(selected)?.continue_when_disconnected) save('queueDisconnected', selected, true);
     statusReady.clear(); composer();
     if (desktop && !desktopConnected) return;
     const failure = String(error.message || error);
@@ -695,6 +704,7 @@ for (const button of document.querySelectorAll('[data-cli]')) button.onclick = (
 $('search').addEventListener('input', navigation);
 window.addEventListener('focus', refresh);
 function clearConnectionView() {
+  stopHandsfree(); stopSpeech(false); dictProviders = []; $('dict-provider').replaceChildren();
   threads = []; selected = null; previous = ''; sendEnabled = false; statusReady.clear(); submissions.clear(); drafts.clear(); $('prompt').value = ''; composer();
   navigation(); $('messages').replaceChildren();
   $('title').textContent = 'Select a thread'; $('project').textContent = 'WORKSPACE';
@@ -712,13 +722,14 @@ if (desktop) {
     try {
       await invoke('connect', {target: $('ssh-target').value.trim(), token: secret});
       desktopConnected = true; $('notice').textContent = 'Connected to existing companion.';
+      void loadDictationProviders();
     } catch (error) {
       $('connection').textContent = 'Not connected'; $('notice').textContent = String(error.message || error);
     } finally { $('connect-button').disabled = false; $('disconnect-button').disabled = false; }
     refresh();
   });
   $('disconnect-button').addEventListener('click', async () => {
-    if (selected && queueEnabled) { save('queueDisconnected', selected, true); await queueAction('pause'); }
+    if (selected && queueEnabled && !queues.get(selected)?.continue_when_disconnected) { save('queueDisconnected', selected, true); await queueAction('pause'); }
     desktopConnected = false; connectionGeneration++; clearConnectionView();
     await invoke('disconnect');
     $('connection').textContent = 'Disconnected'; $('notice').textContent = 'SSH forwarding stopped. Token discarded.';
@@ -767,15 +778,15 @@ function dictState() {
   $('dict-compare').textContent = hasCost ? 'Compare hints off/on (2 paid calls)' : 'Compare hints off/on (2 local runs)';
   $('dict-consent-label').textContent = local ? 'For this tab, allow recordings and optional vocabulary to the companion host / VDI for local processing. Stop transcribes once and appends to the original draft, never Send.' : 'For this selected cloud provider, allow audio and optional vocabulary upload. Stop (including the 60-second limit) makes one billed transcription call and appends to the original draft, never Send.';
   $('dict-privacy').textContent = local ? 'Local CPU processing: no service charge, no cloud audio upload. Audio travels to the companion host / VDI through your localhost connection.' : 'Cloud processing: provider pricing and retention policies apply. Stop or the 60-second limit makes one billed request after consent.';
-  $('dict-record').disabled = desktop || dictPending || dictStarting;
+  $('dict-record').disabled = dictPending || dictStarting;
   const recording = Boolean(dictRecorder);
-  const label = desktop ? 'Dictation unavailable in native desktop; use localhost browser' : dictStarting ? 'Starting microphone' : dictPending ? 'Transcribing' : recording ? 'Stop recording and transcribe' : 'Start dictation';
+  const label = dictStarting ? 'Starting microphone' : dictPending ? 'Transcribing' : recording ? 'Stop recording and transcribe' : 'Start dictation';
   dictMic.setAttribute('aria-label', label);
-  dictMic.title = label + (desktop ? '' : ' (Ctrl/Cmd+Shift+D)' + (recording ? '; Escape discards' : ''));
+  dictMic.title = label + ' (Ctrl/Cmd+Shift+D)' + (recording ? '; Escape discards' : '');
   dictMic.setAttribute('aria-busy', String(dictStarting || dictPending));
   dictMic.classList.toggle('recording', recording);
   dictMic.innerHTML = dictStarting || dictPending ? '<span class="dict-spinner" aria-hidden="true"></span>' : recording ? '<span class="dict-stop" aria-hidden="true"></span>' : dictMicGlyph;
-  for (const id of ['dict-transcribe', 'dict-compare']) $(id).disabled = desktop || dictPending || !dictClip || Boolean(dictRecorder) || !$('dict-provider').value;
+  for (const id of ['dict-transcribe', 'dict-compare']) $(id).disabled = dictPending || !dictClip || Boolean(dictRecorder) || !$('dict-provider').value;
   $('dict-provider').disabled = dictPending || dictStarting || Boolean(dictRecorder);
   $('dict-delete').disabled = false;
 }
@@ -792,7 +803,7 @@ $('dict-delete').onclick = () => {
   $('dict-status').textContent = 'Audio and results deleted from this tab.'; dictState();
 };
 $('dict-record').onclick = async () => {
-  if (desktop || dictPending || dictStarting) return;
+  if (dictPending || dictStarting) return;
   if (dictRecorder) { dictStop(); return; }
   if (!dictProvider()?.configured) {
     dictationPanel.open = true;
@@ -802,7 +813,7 @@ $('dict-record').onclick = async () => {
   if (!selected || $('prompt').disabled) { $('dict-status').textContent = 'Select an editable thread draft before recording.'; return; }
   dictTarget = selected;
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    $('dict-status').textContent = 'Recording requires HTTPS or localhost and browser MediaRecorder/getUserMedia support. Use a localhost SSH forward; native dictation is not supported.'; return;
+    $('dict-status').textContent = 'Recording unavailable: this browser/WebView needs a secure context, MediaRecorder and getUserMedia. Check microphone permissions or use a supported localhost browser.'; return;
   }
   dictStarting = true; dictState();
   const revision = dictDeleted;
@@ -878,7 +889,7 @@ $('dict-record').onclick = async () => {
 };
 // Settings may close without ending capture. Escape discards, never transcribes.
 window.addEventListener('keydown', event => {
-  if (desktop || event.isComposing) return;
+  if (event.isComposing) return;
   if (event.key === 'Escape' && (dictStarting || dictRecorder)) {
     event.preventDefault(); event.stopImmediatePropagation(); $('dict-delete').click();
     $('dict-status').textContent = 'Recording discarded. Nothing transcribed or sent.'; return;
@@ -915,10 +926,18 @@ async function dictTranscribe(compare, autoAppend = false) {
     const audio_base64 = btoa(binary);
     for (const context of contexts) {
       comparisonPass = contexts.indexOf(context) + 1; showProgress();
-      const response = await fetch('/api/dictation', {method:'POST', signal:controller.signal, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify({provider, audio_base64, mime:clip.type, vocabulary:context ? vocabulary : '', context})});
-      const result = await response.json();
-      if (revision !== dictDeleted) return;
-      if (!response.ok) throw new Error(result.error || 'Transcription failed. No retry.');
+      // Delete/Stop invalidates late native replies; IPC cannot cancel a POST
+      // already processing. Never start a comparison's second call after discard.
+      if (revision !== dictDeleted || controller.signal.aborted) return;
+      const payload = {provider, audio_base64, mime:clip.type, vocabulary:context ? vocabulary : '', context};
+      let result;
+      if (desktop) result = await invoke('dictation_transcribe', {payload});
+      else {
+        const response = await fetch('/api/dictation', {method:'POST', signal:controller.signal, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Transcription failed. No retry.');
+      }
+      if (revision !== dictDeleted || controller.signal.aborted) return;
       const row = document.createElement('section'), label = document.createElement('small'), text = document.createElement('pre'), insert = document.createElement('button');
       label.textContent = result.provider + ' / ' + result.model + ' / hints ' + (context ? 'on' : 'off');
       text.textContent = result.text || '(No speech recognized)';
@@ -944,10 +963,11 @@ async function dictTranscribe(compare, autoAppend = false) {
 }
 $('dict-transcribe').onclick = () => dictTranscribe(false);
 $('dict-compare').onclick = () => dictTranscribe(true);
-if (desktop) {
-  $('dict-status').textContent = 'Browser-first MVP: native desktop dictation is disabled. Open the companion through a localhost SSH forward.';
-} else {
-  api('/api/dictation/providers').then(data => {
+function loadDictationProviders() {
+  const generation = connectionGeneration;
+  return api('/api/dictation/providers').then(data => {
+    if (generation !== connectionGeneration) return;
+    $('dict-provider').replaceChildren();
     dictProviders = data.providers;
     for (const p of data.providers) {
       const option = document.createElement('option'); option.value = p.id;
@@ -958,7 +978,8 @@ if (desktop) {
     $('dict-provider').value = configured?.id || ''; dictState();
   }).catch(() => { $('dict-status').textContent = 'Dictation provider configuration unavailable; check companion authentication.'; });
 }
-// Opt-in, browser-only voice loop. Every async continuation is bound to an epoch/thread.
+if (!desktop) void loadDictationProviders();
+// Opt-in voice loop shared by browser and native WebView. Every async continuation is bound to an epoch/thread.
 let handsfree = false, voiceEpoch = 0, voiceThread = null, speechEpoch = 0, speaking = false;
 let vadVoice = 0, vadLast = 0, vadNoise = 0.004, vadSampleAt = 0;
 const voiceControls = document.createElement('div'); voiceControls.className = 'dictation-controls';
@@ -1074,8 +1095,8 @@ function resumeHandsfree(epoch) {
 }
 $('handsfree').onclick = () => {
   if (handsfree) { stopHandsfree(); return; }
-  if (desktop || !selected || !dictProvider()?.configured || dictProvider()?.local !== true || !(window.AudioContext || window.webkitAudioContext) || dictPending || dictStarting || dictRecorder) {
-    voiceState('Hands-free requires an idle microphone, selected thread, configured LOCAL provider and WebAudio in a browser.'); return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !selected || !dictProvider()?.configured || dictProvider()?.local !== true || !(window.AudioContext || window.webkitAudioContext) || dictPending || dictStarting || dictRecorder) {
+    voiceState('Hands-free requires an idle microphone, selected thread, configured LOCAL provider, secure microphone capture and WebAudio in this browser/WebView.'); return;
   }
   handsfree = true; voiceThread = selected; voiceEpoch++;
   // Hands-free includes response playback; baseline already excludes old messages.

@@ -244,6 +244,119 @@ class JournalTests(unittest.TestCase):
         self.queue('resume')
         self.assertFalse(self.journal.queue_status(self.agent['id'])['paused'])
 
+    def test_scheduler_background_fifo_receipt_and_lifecycle(self):
+        first, second = str(uuid.uuid4()), str(uuid.uuid4())
+        self.queue('enqueue', item_id=first, text=self.request['text'])
+        self.queue('enqueue', item_id=second, text=self.request['text'])
+        with self.journal.connect() as db:
+            db.execute('UPDATE queues SET heartbeat=0')
+        discover = unittest.mock.Mock(return_value=[self.agent])
+        worker = server.QueueScheduler(self.journal, discover)
+        worker.drain_once()
+        self.assertEqual(self.dispatches, 1)
+        worker.drain_once()  # no receipt
+        self.assertEqual(self.dispatches, 1)
+        with self.source.open('a') as stream:
+            stream.write(json.dumps(dict(type='user', uuid='receipt-one', message={'content':self.request['text']})) + '\n')
+        worker.drain_once()  # receipt without working must not advance
+        self.assertEqual(self.dispatches, 1)
+        self.agent['status'] = self.current['agent_status'] = 'working'
+        worker.drain_once()
+        self.agent['status'] = self.current['agent_status'] = 'idle'
+        worker.drain_once()
+        self.assertEqual(self.dispatches, 2)
+        self.assertEqual(discover.call_count, 5)
+        with self.journal.connect() as db:
+            self.assertEqual([r[0] for r in db.execute('SELECT request_id FROM requests ORDER BY rowid')], [first, second])
+            self.assertEqual(db.execute('SELECT heartbeat FROM queues').fetchone()[0], 0)
+
+    def test_scheduler_disabled_heartbeat_and_config_validation(self):
+        self.queue('enqueue', item_id=str(uuid.uuid4()), text=self.request['text'])
+        for value in (0, 1, 'true', None, []):
+            with self.assertRaises(ValueError):
+                self.queue('configure', background=value)
+        self.queue('configure', background=False)
+        with self.journal.connect() as db:
+            db.execute('UPDATE queues SET heartbeat=0')
+        worker = server.QueueScheduler(self.journal, lambda: [self.agent])
+        worker.drain_once()
+        self.assertTrue(self.journal.queue_status(self.agent['id'])['paused'])
+        self.queue('configure', background=True)
+        worker.drain_once()
+        self.assertEqual(self.dispatches, 0)  # configure never resumes
+        self.queue('resume')
+        self.assertEqual(self.dispatches, 0)
+        worker.drain_once()
+        self.assertEqual(self.dispatches, 1)
+
+    def test_scheduler_restart_and_identity_approval_unknown(self):
+        self.queue('enqueue', item_id=str(uuid.uuid4()), text=self.request['text'])
+        self.journal = server.SubmissionJournal(self.directory)
+        discover = unittest.mock.Mock(return_value=[self.agent])
+        worker = server.QueueScheduler(self.journal, discover)
+        worker.drain_once()
+        discover.assert_not_called()
+        self.queue('resume')
+        self.agent['status'] = 'blocked'
+        worker.drain_once()
+        self.agent['status'] = 'idle'
+        worker.drain_once()
+        self.assertEqual(self.dispatches, 0)
+        self.queue('resume')
+        worker.discover_agents = lambda: [dict(self.agent, session=str(uuid.uuid4()))]
+        worker.drain_once()
+        self.assertTrue(self.journal.queue_status(self.agent['id'])['paused'])
+        self.queue('resume')
+        worker.discover_agents = lambda: [self.agent]
+        self.fail = True
+        worker.drain_once()
+        self.queue('resume')
+        worker.drain_once()
+        self.assertEqual(self.dispatches, 1)
+        self.assertTrue(self.journal.queue_status(self.agent['id'])['paused'])
+
+    def test_scheduler_and_client_cross_journal_claim_once(self):
+        self.queue('enqueue', item_id=str(uuid.uuid4()), text=self.request['text'])
+        peer = server.SubmissionJournal(self.directory)
+        self.queue('resume')
+        barrier = server.threading.Barrier(2)
+        errors = []
+        def tick(journal, internal):
+            try:
+                barrier.wait(timeout=2)
+                journal.queue_action(dict(action='tick', thread=self.agent['id']), [self.agent], internal=internal)
+            except Exception as error:
+                errors.append(error)
+        workers = [server.threading.Thread(target=tick, args=(self.journal, True)),
+                   server.threading.Thread(target=tick, args=(peer, False))]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(self.dispatches, 1)
+
+    def test_scheduler_all_resumed_queues_and_thread_stop(self):
+        self.queue('enqueue', item_id=str(uuid.uuid4()), text=self.request['text'])
+        other = dict(self.agent, id='b' * 64, session=str(uuid.uuid4()))
+        self.journal.queue_action(dict(action='enqueue', thread=other['id'], item_id=str(uuid.uuid4()), text='other'), [other])
+        discover = unittest.mock.Mock(return_value=[self.agent, other])
+        worker = server.QueueScheduler(self.journal, discover, interval=0.01)
+        with patch.object(self.journal, 'queue_action', wraps=self.journal.queue_action) as tick:
+            worker.drain_once()
+            self.assertEqual(tick.call_count, 2)
+        discover.assert_called_once()
+        # Start and stop a real synthetic worker without a server or commands.
+        event = server.threading.Event()
+        with patch.object(worker, 'drain_once', side_effect=event.set):
+            worker.start()
+            try:
+                self.assertTrue(event.wait(2))
+            finally:
+                worker.stop()
+        self.assertFalse(worker.worker.is_alive())
+
     def test_queue_rejects_commands_bounds_and_conflict(self):
         for text in ('/cost', ' /clear', '<command>', 'a' * 32769):
             with self.assertRaises(ValueError):
@@ -268,6 +381,7 @@ class JournalTests(unittest.TestCase):
         self.queue('resume'); self.queue('tick')
         self.assertTrue(self.journal.queue_status(self.agent['id'])['paused'])
         self.assertEqual(self.dispatches, 0)
+        self.queue('configure', background=False)
         with self.journal.connect() as db:
             db.execute("UPDATE queue_items SET state='queued' WHERE id=?", (rid,))
             db.execute('UPDATE queues SET heartbeat=0, paused=0')

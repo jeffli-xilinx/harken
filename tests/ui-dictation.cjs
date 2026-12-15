@@ -40,7 +40,35 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
       else data={messages:[],notice:'Synthetic'};
       await route.fulfill({json:data});
     });
+    const native = process.env.HARKEN_TEST_NATIVE === '1';
+    if (native) {
+      await page.route('**/api/**', route => { throw new Error('Native voice must not use frontend HTTP: ' + route.request().url()); });
+      await page.exposeFunction('nativeFixture', async (command, args) => {
+        if (command === 'connect' || command === 'disconnect') return null;
+        if (command === 'dictation_transcribe') {
+          calls.push(args.payload);
+          if (delayResponse) await new Promise(resolve=>releaseResponse=resolve);
+          return {provider:args.payload.provider, model:'fixture', text:args.payload.context?'Hints transcript':'Raw transcript'};
+        }
+        assert.equal(command, 'get_json');
+        if (args.path === '/api/dictation/providers') return {providers:[{id:'local',model:'CPU int8',configured:true,local:true,has_cost:false},{id:'deepgram',model:'fixture',configured:true}]};
+        if (args.path === '/api/threads') return {send_enabled:true,threads:[{id:'a'.repeat(64),title:'Dictation fixture',project:'/fixture',server:'fixture',cli:'claude',status:'idle'}]};
+        if (args.path.startsWith('/api/submission')) return {submission:null};
+        return {messages:[],notice:'Synthetic',items:[]};
+      });
+      await page.addInitScript(()=>{
+        window.__TAURI__={core:{invoke:(command,args)=>window.nativeFixture(command,args)}};
+        window.spoken=[];
+        Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{localService:true,lang:'en-US'}],cancel(){},speak(u){window.spoken.push(u.text);}}});
+        window.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+      });
+    }
     await page.goto(`http://127.0.0.1:${server.address().port}/#token=synthetic`);
+    if (native) {
+      await page.locator('#ssh-target').fill('fixture');
+      await page.locator('#companion-token').fill('synthetic');
+      await page.locator('#connect-button').click();
+    }
     await page.getByRole('button',{name:/Dictation fixture/}).click();
     await page.locator('#dictation summary').click();
     await page.locator('#dict-record').click();
@@ -110,7 +138,12 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
     await page.waitForTimeout(100);
     assert.equal(await page.locator('#dict-results section').count(),0);
     assert.equal(await page.locator('#prompt').inputValue(),'Raw transcript');
+    if (native) {
+      assert.equal(await page.evaluate(()=>speakText('Synthetic native readback')),true);
+      assert.deepEqual(await page.evaluate(()=>window.spoken),['Synthetic native readback']);
+      await page.locator('#speech-stop').click();
+    }
     assert.deepEqual(errors,[]);
-    console.log('Mocked dictation browser tests passed');
+    console.log('Mocked dictation ' + (native ? 'native IPC/readback' : 'browser') + ' tests passed');
   }finally{await browser.close();server.close();fs.rmSync(home,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});
