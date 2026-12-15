@@ -398,18 +398,41 @@ copySetting.append(copyCheckbox, document.createTextNode('Copy on select'));
 document.querySelector('.view-settings').append(copySetting);
 try { copyCheckbox.checked = localStorage.getItem('harken.copySelection') === 'true'; } catch {}
 copyCheckbox.onchange = () => { try { localStorage.setItem('harken.copySelection', String(copyCheckbox.checked)); } catch {} };
+const copyStatus = document.createElement('span'); copyStatus.id = 'copy-status'; copyStatus.setAttribute('role', 'status'); copySetting.after(copyStatus);
+let copyStatusTimer;
+function showCopyStatus(text) { copyStatus.textContent = text; clearTimeout(copyStatusTimer); copyStatusTimer = setTimeout(() => { copyStatus.textContent = ''; }, 2500); }
 async function copySelectedConversation() {
-  if (!copyCheckbox.checked || !navigator.clipboard?.writeText) return;
+  if (!copyCheckbox.checked) return;
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return;
   const range = selection.getRangeAt(0), view = $('messages');
   if (!view.contains(range.startContainer) || !view.contains(range.endContainer)) return;
   const text = selection.toString(); if (!text) return;
-  try { await navigator.clipboard.writeText(text); copySetting.title = 'Selected text copied'; }
-  catch { copySetting.title = 'Clipboard access denied; use Ctrl/Cmd+C.'; }
+  const ranges = Array.from({length:selection.rangeCount}, (_, i) => selection.getRangeAt(i).cloneRange());
+  const fallback = () => {
+    const area = document.createElement('textarea'); area.value = text;
+    area.style.cssText = 'position:fixed;left:-9999px;top:0;'; document.body.append(area);
+    const focused = document.activeElement;
+    try { area.select(); return document.execCommand('copy'); }
+    finally {
+      area.remove(); focused?.focus({preventScroll:true});
+      selection.removeAllRanges(); for (const savedRange of ranges) selection.addRange(savedRange);
+    }
+  };
+  try {
+    // Use the synchronous gesture path first. An awaited permission rejection
+    // or a timer can lose activation before execCommand gets its chance.
+    if (!fallback()) {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(text);
+    }
+    showCopyStatus('Copied');
+  } catch { showCopyStatus('Copy blocked; press Ctrl/Cmd+C'); }
 }
-$('messages').addEventListener('pointerup', copySelectedConversation);
-$('messages').addEventListener('keyup', event => { if (event.key === 'Shift') copySelectedConversation(); });
+// Listen on document so releasing a drag outside the conversation still copies.
+document.addEventListener('mouseup', copySelectedConversation);
+document.addEventListener('touchend', copySelectedConversation);
+document.addEventListener('keyup', event => { if (event.key === 'Shift' || event.shiftKey) copySelectedConversation(); });
 const fontFamilies = {system: 'system-ui, sans-serif', sans: 'Arial, Helvetica, sans-serif', mono: 'Consolas, ui-monospace, monospace'};
 function applyFont() {
   const size = Math.min(24, Math.max(11, Number($('font-size').value) || 13));
@@ -657,7 +680,7 @@ async function refresh() {
           article.append(role, text);
           if (message.role === 'assistant') {
             const read = document.createElement('button'); read.type = 'button'; read.textContent = 'Read aloud';
-            read.onclick = () => speakText(readableText(text)); article.append(read);
+            read.className = 'read-aloud'; read.onclick = () => speakText(readableText(text)); role.append(read);
           }
           view.append(article);
         }

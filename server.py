@@ -605,8 +605,9 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
         server.server_close()
 
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--version', action='version', version='harken-server 0.1.0')
     parser.add_argument('--port', type=int, default=4317)
     access = parser.add_mutually_exclusive_group(required=True)
     access.add_argument('--allow-session', action='append', default=[], help='Exact Claude session UUID; repeat to allow more')
@@ -619,3 +620,7 @@ if __name__ == '__main__':
     if any(not re.fullmatch(r'[a-f0-9-]{36}', s) for s in args.allow_session):
         parser.error('Invalid session UUID')
     serve(args.port, set(args.allow_session), args.discover, args.enable_send, args.state_dir)
+
+
+if __name__ == '__main__':
+    main()

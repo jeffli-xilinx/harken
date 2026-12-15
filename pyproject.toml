@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harken-server"
+version = "0.1.0"
+description = "Host companion for existing terminal coding sessions, with a bundled browser UI"
+readme = "README.md"
+requires-python = ">=3.10"
+classifiers = ["Programming Language :: Python :: 3", "Operating System :: POSIX :: Linux"]
+dependencies = []
+
+[project.optional-dependencies]
+local-stt = ["faster-whisper==1.2.1", "av==16.1.0", "ctranslate2==4.9.3"]
+
+[project.urls]
+Source = "https://github.com/jimw567/harken"
+
+[project.scripts]
+harken-server = "harken_companion.server:main"
+
+[tool.setuptools]
+packages = ["harken_companion"]
+package-dir = {harken_companion = "."}
+include-package-data = false
+
+[tool.setuptools.package-data]
+harken_companion = ["ui/*.html", "ui/*.js", "ui/*.css", "ui/*.svg", "ui/*.png", "ui/THIRD_PARTY_NOTICES", "ui/vendor/*.js", "ui/vendor/*LICENSE*"]

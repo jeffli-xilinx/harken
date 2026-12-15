@@ -44,6 +44,16 @@ const fixtures = [
     await page.goto(base+'/#token=fixture-token');
     await page.getByRole('button',{name:/Refine session/}).click();
     await page.waitForSelector('article');
+    assert.equal(await page.locator('article.assistant .role .read-aloud').count() > 0,true);
+    await page.locator('#copy-selection').check();
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const firstMessage = page.locator('article .markdown').first();
+    await firstMessage.click({clickCount:3});
+    const expectedSelection = await page.evaluate(() => getSelection().toString());
+    assert(expectedSelection.trim());
+    const actualClipboard = await page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(actualClipboard,expectedSelection);
+    assert.equal(await page.locator('#copy-status').textContent(),'Copied');
     assert.equal(await page.locator('.project-initials').first().textContent(),'DE');
     assert.equal(await page.locator('.thread-state').first().textContent(),'idle');
     const resize = page.getByRole('separator', {name:'Resize project sidebar'});
