@@ -49,7 +49,21 @@ const invoke = (command, args) => {
 let desktopConnected = false, connectedTarget = '';
 let connectionGeneration = 0;
 // Release identity of these bundled UI assets; checked against package metadata in tests.
-const UI_VERSION = '0.2.1', PROTOCOL_VERSION = 1;
+const UI_VERSION = '0.2.2', PROTOCOL_VERSION = 1;
+// Strict SemVer, including valid optional prerelease/build identifiers. Compare
+// canonical decimal components as strings to avoid numeric precision loss.
+function versionLine(version) {
+  if (typeof version !== 'string') return null;
+  const match = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(version);
+  if (!match || match[0] !== version) return null;
+  // Match Rust semver's u64 component limit without rounding.
+  if (match.slice(1, 4).some(n => n.length > 20 || (n.length === 20 && n > '18446744073709551615'))) return null;
+  return `${match[1]}.${match[2]}`;
+}
+function compatibleVersion(version, protocol) {
+  const line = versionLine(version);
+  return line !== null && line === versionLine(UI_VERSION) && protocol === PROTOCOL_VERSION;
+}
 let compatibilityChecked = false, compatibilityError = '';
 function mutationFetch(...args) {
   if (!compatibilityChecked || compatibilityError) return Promise.reject(new Error(compatibilityError || 'Verify matching Harken versions first.'));
@@ -67,13 +81,18 @@ async function loadDesktopInfo() {
   $('about-desktop').textContent = 'Desktop: checking local version...';
   return invoke('app_info').then(info => {
     $('about-desktop').textContent = `Desktop: ${info.version} / protocol ${info.protocol_version}`;
-    if (info.version !== UI_VERSION || info.protocol_version !== PROTOCOL_VERSION) {
-      compatibilityError = `Harken PREVIEW version mismatch: Web UI ${UI_VERSION} / protocol ${PROTOCOL_VERSION}; Desktop ${info.version} / protocol ${info.protocol_version}. Install matching client/server previews.`;
+    if (!compatibleVersion(info.version, info.protocol_version)) {
+      compatibilityError = `Harken PREVIEW version mismatch: Web UI ${UI_VERSION} / protocol ${PROTOCOL_VERSION}; Desktop ${info.version} / protocol ${info.protocol_version}. Install matching major.minor client/server previews with protocol 1.`;
       desktopVersionError = compatibilityError;
       $('about-compatibility').textContent = compatibilityError;
       $('notice').textContent = compatibilityError;
     }
-  }).catch(() => { $('about-desktop').textContent = 'Desktop: unknown (legacy client)'; });
+  }).catch(() => {
+    $('about-desktop').textContent = 'Desktop: unknown (legacy client)';
+    desktopVersionError = compatibilityError = 'Harken PREVIEW version mismatch: unknown desktop version/protocol. Install matching compatible client/server previews.';
+    $('about-compatibility').textContent = compatibilityError;
+    $('notice').textContent = compatibilityError;
+  });
 }
 async function checkCompatibility() {
   await desktopInfoReady;
@@ -86,10 +105,10 @@ async function checkCompatibility() {
   const version = typeof health.server_version === 'string' ? health.server_version : 'unknown (legacy server)';
   const protocol = health.protocol_version ?? 'unknown (legacy)';
   $('about-server').textContent = `Server: ${version} / protocol ${protocol}`;
-  compatibilityError = version !== UI_VERSION || protocol !== PROTOCOL_VERSION
-    ? `Harken PREVIEW version mismatch: Web UI ${UI_VERSION} / protocol ${PROTOCOL_VERSION}; server ${version} / protocol ${protocol}. Install matching client/server previews and reload. Sending and model changes are disabled.` : '';
+  compatibilityError = !compatibleVersion(version, protocol)
+    ? `Harken PREVIEW version mismatch: Web UI ${UI_VERSION} / protocol ${PROTOCOL_VERSION}; server ${version} / protocol ${protocol}. Install matching major.minor client/server previews with protocol 1 and reload. Sending and model changes are disabled.` : '';
   compatibilityChecked = true;
-  $('about-compatibility').textContent = compatibilityError || 'Matching preview versions and protocol.';
+  $('about-compatibility').textContent = compatibilityError || `Compatible ${versionLine(UI_VERSION)}.x / protocol ${PROTOCOL_VERSION}. Patch differences are informational; exact versions are shown above.`;
   if (compatibilityError) throw new Error(compatibilityError);
 }
 let token = desktop ? '' : new URLSearchParams(location.hash.slice(1)).get('token') || '';
@@ -1289,6 +1308,7 @@ function clearConnectionView() {
   $('title').textContent = 'Select a thread'; $('project').textContent = 'WORKSPACE';
 }
 if (desktop) {
+  try { $('ssh-target').value = localStorage.getItem('harken.sshTarget') || ''; } catch {}
   $('desktop-connect').hidden = false;
   $('connection').textContent = 'Not connected';
   $('desktop-connect').addEventListener('submit', async event => {
@@ -1304,6 +1324,7 @@ if (desktop) {
       if (desktopVersionError) throw new Error(desktopVersionError);
       await invoke('connect', {target, token: secret});
       connectedTarget = target;
+      try { localStorage.setItem('harken.sshTarget', target); } catch {}
       desktopConnected = true; $('notice').textContent = 'Connected to existing Harken server.';
       void loadDictationProviders();
     } catch (error) {

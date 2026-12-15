@@ -150,17 +150,16 @@ async fn request(connection: &Connection, path: &str) -> Result<Value, String> {
         .map_err(|_| "Cannot create HTTP client.")?;
     let response = client
         .get(format!("http://127.0.0.1:{}{}", connection.port, path))
-        .bearer_auth(&connection.token)
+        .header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&connection.token)
         .send()
         .await
         .map_err(|_| "Harken server unavailable.")?;
     if !response.status().is_success() {
-        return Err(if response.status().as_u16() == 401 {
-            "Harken server rejected the token."
-        } else {
-            "Harken server request failed."
-        }
-        .into());
+        return Err(match response.status().as_u16() {
+            401 => "Harken server rejected the token.".into(),
+            403 => "Harken server refused the HTTP Host/origin (403). Use an updated desktop client; verify the server is on remote port 4317.".into(),
+            code => format!("Harken server returned HTTP {} while requesting {}.", code, path),
+        });
     }
     response
         .json()
@@ -175,8 +174,11 @@ fn app_info() -> Value {
 fn validate_health(value: &Value) -> Result<(), String> {
     let version = value["server_version"].as_str().unwrap_or("unknown (legacy server)");
     let protocol = value["protocol_version"].as_u64();
-    if version != env!("CARGO_PKG_VERSION") || protocol != Some(PROTOCOL_VERSION) {
-        return Err(format!("Harken PREVIEW version mismatch: Desktop {} / protocol {}; server {} / protocol {}. Install matching client/server previews.", env!("CARGO_PKG_VERSION"), PROTOCOL_VERSION, version, protocol.map(|p| p.to_string()).unwrap_or_else(|| "unknown (legacy server)".into())));
+    let compatible = semver::Version::parse(version).ok().zip(semver::Version::parse(env!("CARGO_PKG_VERSION")).ok())
+        .map(|(server, desktop)| server.major == desktop.major && server.minor == desktop.minor)
+        .unwrap_or(false);
+    if !compatible || protocol != Some(PROTOCOL_VERSION) {
+        return Err(format!("Harken PREVIEW version mismatch: Desktop {} / protocol {}; server {} / protocol {}. Install matching major.minor client/server previews with protocol 1.", env!("CARGO_PKG_VERSION"), PROTOCOL_VERSION, version, protocol.map(|p| p.to_string()).unwrap_or_else(|| "unknown (legacy server)".into())));
     }
     Ok(())
 }
@@ -212,6 +214,10 @@ async fn wait_ready(connection: &mut Connection) -> Result<(), String> {
                 return Ok(());
             }
             Err(error) if error == "Harken server rejected the token." => {
+                connection.stop();
+                return Err(error);
+            }
+            Err(error) if error.starts_with("Harken server refused") || error.starts_with("Harken server returned HTTP") => {
                 connection.stop();
                 return Err(error);
             }
@@ -306,7 +312,7 @@ async fn send_prompt(thread: String, request_id: String, text: String, confirmed
     if confirmed_clear == Some(true) { payload["confirmed_clear"] = serde_json::json!(true); }
     if confirmed_compact == Some(true) { payload["confirmed_compact"] = serde_json::json!(true); }
     let response = client.post(format!("http://127.0.0.1:{}/api/send", connection.port))
-        .bearer_auth(&connection.token)
+        .header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&connection.token)
         .json(&payload)
         .send().await.map_err(|_| "Delivery unknown. Inspect submission status; do not resend.")?;
     if !response.status().is_success() { return Err("Submission not confirmed. Inspect status; do not resend.".into()); }
@@ -324,7 +330,7 @@ async fn model_select(thread: String, request_id: String, model: String, state: 
     let connection = state.as_ref().ok_or("Connect first")?;
     if connection.child.is_none() { return Err("Disconnected; nothing sent".into()); }
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client")?;
-    let response = client.post(format!("http://127.0.0.1:{}/api/model", connection.port)).bearer_auth(&connection.token)
+    let response = client.post(format!("http://127.0.0.1:{}/api/model", connection.port)).header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&connection.token)
         .json(&serde_json::json!({"thread":thread,"request_id":request_id,"model":model})).send().await
         .map_err(|_| "Model selection delivery unknown; inspect status, never retry automatically")?;
     if !response.status().is_success() { return Err("Model selection unconfirmed; inspect status".into()); }
@@ -351,7 +357,7 @@ async fn reconcile_submission(payload: Value, state: tauri::State<'_, Backend>) 
     let connection = state.as_ref().ok_or("Connect first")?;
     if connection.child.is_none() { return Err("Disconnected".into()); }
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client")?;
-    let response = client.post(format!("http://127.0.0.1:{}/api/reconcile", connection.port)).bearer_auth(&connection.token).json(&payload).send().await.map_err(|_| "Resolution uncertain; inspect status, never retry automatically")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/reconcile", connection.port)).header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&connection.token).json(&payload).send().await.map_err(|_| "Resolution uncertain; inspect status, never retry automatically")?;
     if !response.status().is_success() { return Err("Evidence stale or resolution rejected; review again".into()); }
     response.json().await.map_err(|_| "Resolution response unavailable; inspect status".into())
 }
@@ -384,7 +390,7 @@ async fn queue_action(payload: Value, state: tauri::State<'_, Backend>) -> Resul
     let connection = state.as_ref().ok_or("Connect first")?;
     if connection.child.is_none() { return Err("Disconnected; nothing attempted".into()); }
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client")?;
-    let response = client.post(format!("http://127.0.0.1:{}/api/queue", connection.port)).bearer_auth(&connection.token).json(&payload).send().await.map_err(|_| "Queue action unknown; inspect status, never retry blindly")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/queue", connection.port)).header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&connection.token).json(&payload).send().await.map_err(|_| "Queue action unknown; inspect status, never retry blindly")?;
     if !response.status().is_success() { return Err("Queue action unconfirmed; inspect status".into()); }
     response.json().await.map_err(|_| "Queue response unknown; inspect status".into())
 }
@@ -419,7 +425,7 @@ async fn dictation_transcribe(payload: Value, state: tauri::State<'_, Backend>) 
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(110)).build().map_err(|_| "Cannot create HTTP client")?;
     let response = client.post(format!("http://127.0.0.1:{}/api/dictation", port))
-        .bearer_auth(&token).header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&token).header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body).send().await.map_err(|_| "Transcription not confirmed; no automatic retry.")?;
     if !response.status().is_success() { return Err("Transcription failed; check Harken server provider configuration. No automatic retry.".into()); }
     response.json().await.map_err(|_| "Invalid transcription response; no automatic retry.".into())
@@ -439,7 +445,7 @@ async fn upload_attachment(payload: Value, state: tauri::State<'_, Backend>) -> 
     let connection = state.as_ref().ok_or("Connect first")?;
     if connection.child.is_none() { return Err("Disconnected; nothing uploaded".into()); }
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(30)).build().map_err(|_| "Cannot create HTTP client")?;
-    let response = client.post(format!("http://127.0.0.1:{}/api/attachments", connection.port)).bearer_auth(&connection.token).json(&payload).send().await.map_err(|_| "Upload unconfirmed; prompt not sent")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/attachments", connection.port)).header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&connection.token).json(&payload).send().await.map_err(|_| "Upload unconfirmed; prompt not sent")?;
     if !response.status().is_success() { return Err("Screenshot rejected; prompt not sent".into()); }
     response.json().await.map_err(|_| "Upload response unavailable; prompt not sent".into())
 }
@@ -463,7 +469,16 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
-    fn preview_versions_must_match() {
+    fn preview_versions_require_same_major_minor_and_protocol() {
+        for version in ["0.2.0", "0.2.1", "0.2.99", "0.2.2-rc.1+build.4"] {
+            assert!(validate_health(&serde_json::json!({"server_version":version, "protocol_version":1})).is_ok(), "{}", version);
+        }
+        for version in ["0.3.0", "1.2.1", "0.1.9", "0.2", "0.2.01", "v0.2.1", "0.2.1junk", "0.2.1\n", "0.2.1-01", "0.2.1+", "0.2.18446744073709551616", ""] {
+            assert!(validate_health(&serde_json::json!({"server_version":version, "protocol_version":1})).is_err(), "{}", version);
+        }
+        for protocol in [serde_json::json!(null), serde_json::json!("1"), serde_json::json!(true), serde_json::json!(2)] {
+            assert!(validate_health(&serde_json::json!({"server_version":"0.2.0", "protocol_version":protocol})).is_err());
+        }
         assert!(validate_health(&serde_json::json!({"server_version":env!("CARGO_PKG_VERSION"), "protocol_version":1})).is_ok());
         for value in [serde_json::json!({}), serde_json::json!({"server_version":"0.1.0", "protocol_version":1}), serde_json::json!({"server_version":env!("CARGO_PKG_VERSION"), "protocol_version":2})] {
             let error = validate_health(&value).unwrap_err();

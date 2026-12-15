@@ -13,7 +13,7 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
   const page = await browser.newPage(); const a='a'.repeat(64), b='b'.repeat(64); let uploads=0, sends=0, fail=false, release=null, hold=false; const errors=[];
   page.on('pageerror', e=>errors.push(e.message));
   await page.route('**/api/**', async route=> {
-      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.1',protocol_version:1}});
+      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.2',protocol_version:1}});
    const req=route.request(), url=new URL(req.url()); assert.equal(req.headers().authorization,'Bearer synthetic');
    if(url.pathname==='/api/attachments') { uploads++; if(hold) await new Promise(resolve=>release=resolve); if(fail) return route.fulfill({status:400,json:{error:'Synthetic image rejection'}}); return route.fulfill({json:{attachment_id:req.postDataJSON().upload_id}}); }
    if(url.pathname==='/api/send') { sends++; const body=req.postDataJSON(); assert.equal(body.thread,a); assert.equal(body.attachment_ids.length,1); return route.fulfill({json:{submission:{state:'submitted',request_id:body.request_id,thread:a}}}); }

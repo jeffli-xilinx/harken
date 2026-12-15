@@ -102,7 +102,8 @@ The name reflects listening closely, especially understanding the user's speech 
 
 - Show web UI, native client when applicable, server, and protocol versions in Settings/About without consuming permanent phone screen space.
 - Detect legacy/mismatched server metadata and report actual/unknown versions plus an actionable install/restart instruction. Do not reduce a version mismatch to a generic connection timeout.
-- Fail closed for incompatible preview combinations; no mutation or queued action should be initiated by an incompatible client. Preserve the distinction between version failure, authentication failure, and SSH failure.
+- Compatibility is same major/minor release line plus matching protocol; patch versions may differ (for example, 0.2.0 and 0.2.1). Breaking API changes require a minor-version bump. Display exact versions even when compatible.
+- Fail closed for incompatible/unknown/malformed version or protocol combinations; no mutation or queued action should be initiated by an incompatible client. Preserve the distinction between version failure, authentication failure, and SSH failure.
 
 ### R8. Windows-first delivery and hosted Apple builds
 

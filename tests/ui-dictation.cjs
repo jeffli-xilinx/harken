@@ -29,7 +29,7 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
       };
     });
     await page.route('**/api/**',async route=>{
-      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.1',protocol_version:1}});
+      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.2',protocol_version:1}});
       const req=route.request(), url=new URL(req.url());let data;
       if(req.method()==='POST'){
         assert.equal(url.pathname,'/api/dictation');const p=req.postDataJSON();calls.push(p);
@@ -44,10 +44,10 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
     const native = process.env.HARKEN_TEST_NATIVE === '1';
     if (native) {
       await page.route('**/api/**', route => {
-      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.1',protocol_version:1}}); throw new Error('Native voice must not use frontend HTTP: ' + route.request().url()); });
+      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.2',protocol_version:1}}); throw new Error('Native voice must not use frontend HTTP: ' + route.request().url()); });
       await page.exposeFunction('nativeFixture', async (command, args) => {
-        if (command === 'app_info') return {version:'0.2.1',protocol_version:1};
-        if (command === 'get_json' && args.path === '/api/health') return {server_version:'0.2.1',protocol_version:1};
+        if (command === 'app_info') return {version:'0.2.2',protocol_version:1};
+        if (command === 'get_json' && args.path === '/api/health') return {server_version:'0.2.2',protocol_version:1};
         if (command === 'connect' || command === 'disconnect') return null;
         if (command === 'dictation_transcribe') {
           calls.push(args.payload);

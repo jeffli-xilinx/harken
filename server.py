@@ -846,7 +846,7 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None, 
                 if parsed.path == '/api/dictation/providers' and not parsed.query:
                     return self.reply(200, dictation.providers())
                 if parsed.path == '/api/health':
-                    return self.reply(200, {'status': 'ok', 'mode': 'read-only', 'server_version': '0.2.1', 'protocol_version': 1, 'capabilities': {'send_enabled': bool(journal), 'submission_mode': 'coordinated' if journal else 'disabled'}})
+                    return self.reply(200, {'status': 'ok', 'mode': 'read-only', 'server_version': '0.2.2', 'protocol_version': 1, 'capabilities': {'send_enabled': bool(journal), 'submission_mode': 'coordinated' if journal else 'disabled'}})
                 try:
                     agents = [a for a in discover() if discover_all or a['session'] in allowed]
                     if parsed.path == '/api/threads':
@@ -938,7 +938,7 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None, 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--version', action='version', version='harken-server 0.2.1')
+    parser.add_argument('--version', action='version', version='harken-server 0.2.2')
     parser.add_argument('--port', type=int, default=4317)
     parser.add_argument('--public-origin', type=public_origin, help='Explicit HTTPS browser origin behind a VPN-only reverse proxy; Harken server remains on loopback')
     access = parser.add_mutually_exclusive_group(required=True)

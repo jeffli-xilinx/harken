@@ -23,7 +23,7 @@ const root = path.resolve(__dirname, '../ui');
     const records = new Map(); let posts=0, resolutions=0, unknown=false, identityChanged=false;
     const errors=[]; page.on('pageerror', error=>errors.push(error.message));
     await page.route('**/api/**', async route => {
-      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.1',protocol_version:1}});
+      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.2',protocol_version:1}});
       const req=route.request(), url=new URL(req.url());
       assert.equal(req.headers().authorization,'Bearer synthetic');
       if(url.pathname==='/api/send') {
