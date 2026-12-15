@@ -31,8 +31,8 @@ The local relay documentation explicitly states that draft detection and atomic 
 Consequences:
 
 - General-purpose remote submission fails Gate A for the strict safety requirements.
-- Do not claim a desktop lock excludes terminal typing; a companion-only lock cannot enforce that.
-- Request IDs can prevent a companion from knowingly retrying, but cannot supply exactly-once semantics across an ambiguous external send.
+- Do not claim a desktop lock excludes terminal typing; a Harken server-only lock cannot enforce that.
+- Request IDs can prevent a Harken server from knowingly retrying, but cannot supply exactly-once semantics across an ambiguous external send.
 - Do not substitute raw keystrokes, terminal clearing, a resumed second agent, or transcript writes.
 
 Paths forward:
@@ -45,7 +45,7 @@ Non-Herdr attachment is still unverified. Transcript discovery alone does not so
 
 ## Transcript and live-update approach
 
-Proposed host implementation: a small Python companion, using the required harken-dev environment for development and tests. Python's standard library is sufficient for initial read-only subprocess discovery, JSONL parsing, and HTTP polling. Select a maintained HTTP/WebSocket library only if the protocol needs it; no model API is required.
+Proposed host implementation: a small Python Harken server, using the required harken-dev environment for development and tests. Python's standard library is sufficient for initial read-only subprocess discovery, JSONL parsing, and HTTP polling. Select a maintained HTTP/WebSocket library only if the protocol needs it; no model API is required.
 
 - Treat transcript files as private, read-only, version-dependent local integration data, not a stable public API.
 - Start with only explicitly selected/allowlisted sessions. Never return raw transcript files or arbitrary paths.
@@ -54,7 +54,7 @@ Proposed host implementation: a small Python companion, using the required harke
 - Inspect parent chains rather than assuming every historical line belongs to the active branch.
 - Bound returned history and file-reading cost. A long session should not require rereading the entire file on each poll.
 - First use incremental completed-record updates. Token-level streaming is not verified; record the fidelity honestly rather than inferring it from terminal activity events.
-- Provide companion-owned event IDs/cursors and an explicit snapshot-reset response after an invalid cursor. Do not claim Herdr provides durable replay.
+- Provide Harken server-owned event IDs/cursors and an explicit snapshot-reset response after an invalid cursor. Do not claim Herdr provides durable replay.
 
 Literal unlimited visible history in the terminal remains unverified. Native session transcript preservation and terminal scrollback/TUI rendering are different properties; Harken must not truncate either to shorten the phone view.
 
@@ -72,7 +72,7 @@ Initial UI:
 - Per-thread drafts and a disabled composer explaining the current control limitation.
 - No create/delete/archive controls that imply unverified session lifecycle semantics.
 
-Build on GitHub Actions Windows runners. Initially upload workflow artifacts only; do not create public releases or sign/distribute automatically. Pin action versions appropriately during implementation. Linux can develop the UI/companion, but does not establish that a Windows installer or GUI works.
+Build on GitHub Actions Windows runners. Initially upload workflow artifacts only; do not create public releases or sign/distribute automatically. Pin action versions appropriately during implementation. Linux can develop the UI/Harken server, but does not establish that a Windows installer or GUI works.
 
 ## Windows forwarding recommendation
 
@@ -81,10 +81,10 @@ For the first Windows prototype, evaluate an app-managed OpenSSH child process r
 - Verify Windows OpenSSH availability during setup; it is not yet verified on the target machine.
 - Use argument arrays, a loopback-only local forward, strict host-key verification, ExitOnForwardFailure, server-alive probes, and noninteractive authentication backed by a configured key/agent.
 - Do not expose arbitrary shell execution through the frontend bridge.
-- Recognize that ExitOnForwardFailure detects forward setup failure, not continuing health of the destination service. Add an authenticated companion health probe.
+- Recognize that ExitOnForwardFailure detects forward setup failure, not continuing health of the destination service. Add an authenticated Harken server health probe.
 - Rebuild the tunnel with bounded backoff after transient failures; stop for authentication/host-key problems. Never replay prompts as part of reconnection.
 - Windows key/agent setup, jump-host/MFA requirements, VPN reachability, and sleep recovery are not tested.
-- Loopback is not authentication: the companion still requires a protected client credential and user-only host state.
+- Loopback is not authentication: the Harken server still requires a protected client credential and user-only host state.
 
 This process approach is Windows-specific. iPhone will require an in-process SSH implementation or another explicitly approved transport; do not assume a system ssh executable exists on iOS.
 
@@ -95,8 +95,8 @@ Use GitHub Actions hosted macOS/Xcode runners for the later iPhone client. Simul
 ## Next implementation increment
 
 1. Add synthetic transcript fixtures and tests for normalization, branch selection, bounded recent history, identity changes, and cursor reset.
-2. Implement a read-only, explicitly allowlisted Herdr adapter and companion API; default to no external listener and no prompt route.
-3. Build the Windows project/thread UI against fixture data, then the companion.
+2. Implement a read-only, explicitly allowlisted Herdr adapter and Harken server API; default to no external listener and no prompt route.
+3. Build the Windows project/thread UI against fixture data, then the Harken server.
 4. Add manually triggered GitHub Actions Windows build/test artifact workflow after dependencies are selected. No push or workflow dispatch is authorized by this document.
 5. Validate on an explicitly selected Windows 11 machine, then test app-managed SSH recovery.
 6. Resolve guarded input before enabling normal sending; use a separately authorized disposable-session experiment only if the user accepts the narrower coordinated mode.

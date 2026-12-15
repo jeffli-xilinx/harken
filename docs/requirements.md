@@ -4,7 +4,7 @@ Status: Initial draft, 2026-12-14. This captures the discussion so far; it is no
 
 ## 1. Purpose
 
-Harken is a lightweight graphical companion for existing Claude Code sessions running on a host. It provides another presentation of the same work, rather than requiring a separate coding environment or moving work out of the terminal.
+Harken is a lightweight graphical Harken server for existing Claude Code sessions running on a host. It provides another presentation of the same work, rather than requiring a separate coding environment or moving work out of the terminal.
 
 The name reflects listening closely, especially understanding the user's speech and technical vocabulary.
 
@@ -24,10 +24,16 @@ The name reflects listening closely, especially understanding the user's speech 
 - Support a custom workflow rather than assuming Ovis's feature set is sufficient.
 - Keep the GUI as close to T3 Code as possible, not merely loosely inspired by it. The user likes its project and thread management and wants those organizational capabilities in Harken.
 - Match T3 Code's layout, spacing, sidebar/thread organization, composer, and searchable provider/model picker interactions where applicable. Do not substitute plain native dropdowns for its picker design.
+- Use one compact oval composer with a single-line input by default and icon-only controls across browser, desktop, and mobile. Grow longer drafts only as needed within a bounded height. Preserve accessible names, touch targets, and active/busy/error state feedback without persistent multi-row control labels. Keep settings in the popup, not the header/composer.
 - Prefer extracting reusable T3 UI code with license attribution over independently redesigning equivalent controls. Keep Harken branding and the same-live-session integration; visual fidelity does not authorize adopting a replacement agent runtime.
 - Represent unsupported operations through disabled controls and clear explanations while preserving the familiar layout. Do not show invented selectable models or imply unimplemented provider support.
 - Project/thread organization must still refer to the same underlying sessions, not introduce independently copied agent conversations.
-- Detailed management actions, layout, and code/diff features are not yet specified.
+- Provide a searchable thread switcher using Mod+Shift+K in browsers and additionally Mod+K in desktop. A numeric-only query selects the exact displayed thread number, including numbers beyond nine; title/project searches remain available.
+- Freeze the displayed number-to-session mapping while the switcher is open, revalidate the target identity before selection, and preserve drafts when switching.
+- Allow users to reorder threads with desktop dragging and touch-accessible move controls. Persist custom order per connected host; visible numbering and numbered navigation must follow that order. Reordering a filtered subset must not discard or reorder hidden threads unexpectedly.
+- Support pasting a screenshot into the composer with a removable preview and image-picker fallback. Use a bounded, validated private host upload and a same-session prompt file reference where native attachment input is unavailable; do not claim inline multimodal delivery.
+- Preserve screenshot references with queued prompts, bind uploads to the selected session, and do not auto-submit on paste or change models automatically. Agent image-reading permissions and model vision support still apply.
+- Detailed remaining management actions and code/diff features are not yet specified.
 
 ### R3. Voice input that works for the user
 
@@ -42,7 +48,7 @@ The name reflects listening closely, especially understanding the user's speech 
 - Paid speech APIs are acceptable; provide a provider abstraction rather than require only local models.
 - Support a free local inference option before requiring cloud API keys. Initial CPU baseline is faster-whisper with a predownloaded Whisper English model; assess actual accent/technical-term accuracy before selecting a production default.
 - Also support comparing OpenAI transcription and Deepgram using the same consented recordings, with optional vocabulary hints on/off.
-- Explicitly show when transcription uploads audio and vocabulary to a paid provider. Keys stay in the companion/native backend, never browser JavaScript or browser storage.
+- Explicitly show when transcription uploads audio and vocabulary to a paid provider. Keys stay in the Harken server/native backend, never browser JavaScript or browser storage.
 - Use T3-style composer-integrated dictation: mic toggle, visible recording/transcribing state, elapsed recording time, Mod+Shift+D toggle, and Escape to discard recording. Keep provider/vocabulary/comparison settings out of the primary composer flow.
 - After informed provider consent, stopping dictation transcribes and fills the captured thread's draft; it must never automatically submit or queue an agent prompt. If the selected session changed, retain a reviewable result instead of inserting into the wrong thread.
 - Keep recordings/results reviewable and advanced same-clip comparisons available; cloud-paid calls remain explicit and disclosed.
@@ -52,7 +58,7 @@ The name reflects listening closely, especially understanding the user's speech 
 ### R4. Voice output
 
 - Include read-back of agent responses.
-- Dictation and read-back are core cross-client capabilities, including the Windows desktop app, browser, and eventual iPhone client, not optional browser-only extras. Use the same companion speech backend and equivalent controls where possible; document actual platform permission/runtime limits and verify each client rather than advertising unsupported parity.
+- Dictation and read-back are core cross-client capabilities, including the Windows desktop app, browser, and eventual iPhone client, not optional browser-only extras. Use the same Harken server speech backend and equivalent controls where possible; document actual platform permission/runtime limits and verify each client rather than advertising unsupported parity.
 - Provide per-response read-aloud, global Stop, and optional automatic reading of newly completed assistant text; skip code/tool logs by default and never read historical messages on enable/load.
 - Prefer local browser voices and expose unavailable voice support explicitly. Do not silently route response text to cloud TTS.
 
@@ -69,6 +75,8 @@ The name reflects listening closely, especially understanding the user's speech 
 - Support access over a VPN to the host running the session.
 - Account for browser microphone security requirements if a browser client is selected; a VPN alone does not make plain HTTP a secure browser context.
 - A hosted relay is not a confirmed requirement.
+- Support mobile-browser access through a VPN-reachable authenticated HTTPS reverse proxy while keeping the Harken server loopback-only. Require an explicit trusted public origin for browser mutations; never infer trust from arbitrary Host/forwarded headers.
+- Microphone use requires a trusted secure context and platform permission. TLS deployment, VPN DNS/routing, and real iPhone testing remain environment-specific; no claim of background/locked-phone voice reliability.
 
 ### R6. Built-in port forwarding and automatic reconnection
 
@@ -101,7 +109,7 @@ The name reflects listening closely, especially understanding the user's speech 
 ### R9. Existing VDI sessions are the starting point
 
 - The user starts from an already-running Herdr server and terminal sessions on the VDI; Harken attaches to that existing work.
-- Automatic companion startup is not required. Do not launch a companion, Herdr server, or agent implicitly as part of discovery.
+- Automatic Harken server startup is not required. Do not launch a Harken server, Herdr server, or agent implicitly as part of discovery.
 - The GUI must discover running Herdr servers and their Claude sessions on the connected VDI, rather than requiring users to enter each Claude session UUID manually.
 - Also discover running Claude Code sessions outside Herdr where possible; distinguish discoverable/readable sessions from those with a supported control path. Plain-terminal attachment remains an unresolved integration capability, not assumed equivalent to Herdr.
 - Discovery is limited to sessions accessible to the authenticated user; it does not authorize reading every discovered transcript or sending input. Present selection/access controls and clearly mark unsupported sessions.
@@ -110,13 +118,19 @@ The name reflects listening closely, especially understanding the user's speech 
 
 - User approved enabling submission for live sessions without a disposable-session test on 2026-12-14, accepting the current integration's residual races.
 - Present this as coordinated control, not atomic safe submission. The user must not type in or replace the same terminal pane during GUI submission.
-- Require explicit companion opt-in; read-only remains available. Preserve exact session identity checks, busy/blocked rejection, durable request deduplication, and no automatic resend on uncertainty.
+- Require explicit Harken server opt-in; read-only remains available. Preserve exact session identity checks, busy/blocked rejection, durable request deduplication, and no automatic resend on uncertainty.
 - Do not interpret this approval as permission for the implementation agent to inject arbitrary test prompts into live sessions, approve tools, change models, interrupt work, or bypass permission prompts.
+
+### R10e. Ambiguous delivery reconciliation
+
+- Current policy supersedes the initial manual-resolution proposal: automatically discard unconfirmed receipt notifications after 30 seconds, unblock sending, and never retry the old request.
+- Discarding is not proof of delivery failure, receipt, or completion. Keep request IDs/digests to prevent replay.
+- No mandatory review dialog is exposed. Background queues retain identity and working/idle checks, but receipt expiry can release the prior-delivery gate without confirmed receipt; document this accepted best-effort behavior.
 
 ### R10b. Explicit session clear
 
 - Support exact `/clear` for an attached live Claude session through coordinated mode.
-- Require explicit per-action confirmation explaining that the agent's current context will be cleared. Enter alone must not both propose and confirm the operation.
+- Typed exact `/clear` sends without an additional confirmation, per the revised user preference. Existing idle/identity/no-retry checks remain; hands-free sending of slash commands stays blocked.
 - Do not delete transcript files or Harken's durable submission journal. Preserve historical records where the underlying CLI does so; clearing context is not deleting history.
 - If `/clear` changes conversation identity, mark the old attachment stale and require explicit selection of the discovered new identity. Do not silently retarget drafts or replay commands.
 
@@ -132,8 +146,8 @@ The name reflects listening closely, especially understanding the user's speech 
 - Enter while a session is busy queues a future turn; it must not steer or interrupt the running turn.
 - Automatically dispatch only to the pinned same session when idle and prior delivery is confirmed. Pause for approval/blocked state, connection loss, uncertain delivery, or changed identity.
 - Exclude slash commands from the queue; context/session-changing commands remain explicit actions.
-- Store queue state in the companion's existing private scratch-backed journal. Recover queues paused after companion restart until explicit Resume.
-- Revised policy: resumed queues can drain on the companion independently of selected browser thread or client connectivity, with an explicit per-queue background-drain setting. Browser disconnect alone must not pause queues configured to continue. Existing paused queues require Resume; never silently replay them.
+- Store queue state in the Harken server's existing private scratch-backed journal. Recover queues paused after Harken server restart until explicit Resume.
+- Revised policy: resumed queues can drain on the Harken server independently of selected browser thread or client connectivity, with an explicit per-queue background-drain setting. Browser disconnect alone must not pause queues configured to continue. Existing paused queues require Resume; never silently replay them.
 - Preserve durable at-most-once dispatch accounting and existing coordinated-control warnings; queueing does not remove underlying terminal draft/input races.
 
 ### R10. Selectable CLI and model

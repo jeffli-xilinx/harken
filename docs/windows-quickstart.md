@@ -2,11 +2,11 @@
 
 Status: initial Tauri desktop source implemented. Browser compatibility, mocked native-bridge GUI tests, and Windows cross-target Rust type-check pass. A scratch-only LLVM resource-compiler alias enabled `cargo check --locked --target x86_64-pc-windows-gnu` to complete. This is not linking, installer generation, or Windows execution. A Windows build and device validation are required before claiming a tested installer.
 
-## VDI companion
+## VDI Harken server
 
-Start Herdr and your Claude sessions as usual. Harken does not start them or start its companion automatically.
+Start Herdr and your Claude sessions as usual. Harken does not start them or start its Harken server automatically.
 
-On the VDI, manually run the companion in your normal Python environment:
+On the VDI, manually run the Harken server in your normal Python environment:
 
 ```sh
 python -I server.py --discover
@@ -14,17 +14,17 @@ python -I server.py --discover
 
 For this workspace activate the `harken-dev` conda environment first (`conda activate harken-dev`), or use `conda run -n harken-dev python` in place of `python`.
 
-`--discover` explicitly authorizes the holder of the companion token to discover this user's live Herdr Claude sessions and read a selected thread. It does not read all conversation files at startup. Only select conversations you intend to view. Other operating-system users are not enumerated, and no agent input is supported.
+`--discover` explicitly authorizes the holder of the Harken server token to discover this user's live Herdr Claude sessions and read a selected thread. It does not read all conversation files at startup. Only select conversations you intend to view. Other operating-system users are not enumerated, and no agent input is supported.
 
 For narrower access, use `--allow-session <uuid>` instead. These modes are mutually exclusive.
 
-The server listens only on VDI loopback port 4317 and prints a private access URL. Use the token after `#token=` in desktop connection setup. Keep the terminal open. Restarting the companion generates a new token.
+The server listens only on VDI loopback port 4317 and prints a private access URL. Use the token after `#token=` in desktop connection setup. Keep the terminal open. Restarting the Harken server generates a new token.
 
 ## SSH preparation on Windows
 
 The initial desktop implementation uses Windows OpenSSH with default keys/agent and existing known_hosts. It deliberately ignores SSH configuration files in this first slice, so SSH aliases, custom identity paths/ports, ProxyCommand, and jump-host routing are not yet supported. Enter a directly reachable hostname or user@hostname, not a config alias. Verify the host fingerprint and default-key authentication independently first. VPN may be required. No password or MFA prompt is answered automatically. Harken must stop for authentication or host-key errors rather than weakening verification.
 
-Do not paste private keys into Harken or chat. The desktop client does not start a remote shell command or launch the companion.
+Do not paste private keys into Harken or chat. The desktop client does not start a remote shell command or launch the Harken server.
 
 ## Build and testing boundaries
 
@@ -47,7 +47,7 @@ For an installer:
 npm run desktop:build -- --ci
 ```
 
-The app bundles the existing UI. Enter a directly reachable SSH target and the companion token. It owns the SSH child process and local forwarding port; do not create a Termius forward for it. The token remains only in native process memory and is discarded on disconnect/exit, so this initial version asks for it again on app restart.
+The app bundles the existing UI. Enter a directly reachable SSH target and the Harken server token. It owns the SSH child process and local forwarding port; do not create a Termius forward for it. The token remains only in native process memory and is discarded on disconnect/exit, so this initial version asks for it again on app restart.
 
 The initial desktop view intentionally renders external links non-clickable until a safely scoped system-browser opener is added.
 
@@ -55,7 +55,7 @@ HTTP/health failures trigger a delayed tunnel recovery attempt. An SSH process t
 
 ## Enable coordinated live submission
 
-On the VDI, stop your own companion and start it manually with a persistent private directory on host-local scratch (preferred over NFS for state I/O):
+On the VDI, stop your own Harken server and start it manually with a persistent private directory on host-local scratch (preferred over NFS for state I/O):
 
 ```sh
 python -B -I server.py --discover --enable-send --state-dir "/scratch/$USER/harken-state"

@@ -48,7 +48,7 @@ fn validate(target: &str, token: &str) -> Result<(), String> {
         return Err("Use an SSH alias, hostname, or user@hostname (no options).".into());
     }
     if token.is_empty() || token.len() > 1024 || !token.bytes().all(|c| c.is_ascii_graphic()) {
-        return Err("Enter the companion bearer token (printable ASCII, no spaces).".into());
+        return Err("Enter the Harken server bearer token (printable ASCII, no spaces).".into());
     }
     Ok(())
 }
@@ -128,7 +128,7 @@ fn route(path: &str) -> Result<(), String> {
     if path == "/api/threads" || path == "/api/dictation/providers" {
         return Ok(());
     }
-    if let Some(query) = path.strip_prefix("/api/messages?").or_else(|| path.strip_prefix("/api/submission?")).or_else(|| path.strip_prefix("/api/queue?")) {
+    if let Some(query) = path.strip_prefix("/api/messages?").or_else(|| path.strip_prefix("/api/submission?")).or_else(|| path.strip_prefix("/api/queue?")).or_else(|| path.strip_prefix("/api/reconciliation?")).or_else(|| path.strip_prefix("/api/models?")) {
         let fields: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();
         if fields.len() == 1
             && fields[0].0 == "thread"
@@ -153,26 +153,26 @@ async fn request(connection: &Connection, path: &str) -> Result<Value, String> {
         .bearer_auth(&connection.token)
         .send()
         .await
-        .map_err(|_| "Companion unavailable.")?;
+        .map_err(|_| "Harken server unavailable.")?;
     if !response.status().is_success() {
         return Err(if response.status().as_u16() == 401 {
-            "Companion rejected the token."
+            "Harken server rejected the token."
         } else {
-            "Companion request failed."
+            "Harken server request failed."
         }
         .into());
     }
     response
         .json()
         .await
-        .map_err(|_| "Invalid companion response.".into())
+        .map_err(|_| "Invalid Harken server response.".into())
 }
 async fn ready(connection: &mut Connection) -> Result<(), String> {
     match tokio::time::timeout(Duration::from_secs(15), wait_ready(connection)).await {
         Ok(result) => result,
         Err(_) => {
             connection.stop();
-            Err("SSH/companion health check timed out.".into())
+            Err("SSH/Harken server health check timed out.".into())
         }
     }
 }
@@ -191,8 +191,14 @@ async fn wait_ready(connection: &mut Connection) -> Result<(), String> {
             return Err("SSH exited. Verify hostname, key authentication and existing known_hosts using Windows OpenSSH first.".into());
         }
         match request(connection, "/api/health").await {
-            Ok(value) if value["status"] == "ok" && value["mode"] == "read-only" => return Ok(()),
-            Err(error) if error == "Companion rejected the token." => {
+            Ok(value) if value["status"] == "ok" && value["mode"] == "read-only" => {
+                if value["protocol_version"].as_u64() != Some(1) {
+                    connection.stop();
+                    return Err("Incompatible Harken server protocol. Install the matching client/server preview.".into());
+                }
+                return Ok(());
+            }
+            Err(error) if error == "Harken server rejected the token." => {
                 connection.stop();
                 return Err(error);
             }
@@ -201,7 +207,7 @@ async fn wait_ready(connection: &mut Connection) -> Result<(), String> {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     connection.stop();
-    Err("Companion health check failed. Check the token and ensure the companion is already listening on remote 127.0.0.1:4317.".into())
+    Err("Harken server health check failed. Check the token and ensure the Harken server is already listening on remote 127.0.0.1:4317.".into())
 }
 #[tauri::command]
 async fn connect(
@@ -234,14 +240,14 @@ async fn get_json(path: String, state: tauri::State<'_, Backend>) -> Result<Valu
     let mut state = state.0.lock().await;
     let connection = state
         .as_mut()
-        .ok_or("Connect to an existing companion first.")?;
+        .ok_or("Connect to an existing Harken server first.")?;
     if connection.child.is_none() {
         if Instant::now() < connection.retry_after {
             return Err("Disconnected. Waiting to retry.".into());
         }
         if let Err(error) = ready(connection).await {
             connection.retry_after = Instant::now() + Duration::from_secs(10);
-            if error == "Companion rejected the token." || error.starts_with("SSH exited.") {
+            if error == "Harken server rejected the token." || error.starts_with("SSH exited.") {
                 *state = None;
             }
             return Err(error);
@@ -252,7 +258,7 @@ async fn get_json(path: String, state: tauri::State<'_, Backend>) -> Result<Valu
         Err(error) => {
             connection.stop();
             connection.retry_after = Instant::now() + Duration::from_secs(10);
-            if error == "Companion rejected the token." || error.starts_with("SSH exited.") {
+            if error == "Harken server rejected the token." || error.starts_with("SSH exited.") {
                 *state = None;
             }
             Err(error)
@@ -263,8 +269,8 @@ fn valid_rename(text: &str) -> bool {
     text.strip_prefix("/rename ").map(|name| !name.is_empty() && name == name.trim() && name.len() <= 120 && !name.chars().any(char::is_control)).unwrap_or(false)
 }
 #[tauri::command]
-async fn send_prompt(thread: String, request_id: String, text: String, confirmed_clear: Option<bool>, confirmed_compact: Option<bool>, state: tauri::State<'_, Backend>) -> Result<Value, String> {
-    if (text == "/clear" && confirmed_clear != Some(true)) || (text != "/clear" && confirmed_clear.is_some())
+async fn send_prompt(thread: String, request_id: String, text: String, confirmed_clear: Option<bool>, confirmed_compact: Option<bool>, attachment_ids: Option<Vec<String>>, state: tauri::State<'_, Backend>) -> Result<Value, String> {
+    if confirmed_clear.is_some()
         || (text == "/compact" && confirmed_compact != Some(true)) || (text != "/compact" && confirmed_compact.is_some()) {
         return Err("Exact /clear or /compact requires its own explicit confirmation.".into());
     }
@@ -280,6 +286,10 @@ async fn send_prompt(thread: String, request_id: String, text: String, confirmed
     // Fixed endpoint, one attempt, never restart/reconnect-and-send.
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client.")?;
     let mut payload = serde_json::json!({"thread":thread,"request_id":request_id,"text":text});
+    if let Some(ids) = attachment_ids {
+        if ids.len() != 1 || ids[0].len() != 36 || text.trim_start().starts_with('/') { return Err("Invalid screenshot references".into()); }
+        payload["attachment_ids"] = serde_json::json!(ids);
+    }
     if confirmed_clear == Some(true) { payload["confirmed_clear"] = serde_json::json!(true); }
     if confirmed_compact == Some(true) { payload["confirmed_compact"] = serde_json::json!(true); }
     let response = client.post(format!("http://127.0.0.1:{}/api/send", connection.port))
@@ -288,6 +298,49 @@ async fn send_prompt(thread: String, request_id: String, text: String, confirmed
         .send().await.map_err(|_| "Delivery unknown. Inspect submission status; do not resend.")?;
     if !response.status().is_success() { return Err("Submission not confirmed. Inspect status; do not resend.".into()); }
     response.json().await.map_err(|_| "Delivery unknown. Inspect status; do not resend.".into())
+}
+#[tauri::command]
+async fn model_select(thread: String, request_id: String, model: String, state: tauri::State<'_, Backend>) -> Result<Value, String> {
+    if thread.len() != 64 || !thread.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        || request_id.len() != 36 || !request_id.bytes().enumerate().all(|(i,c)| if [8,13,18,23].contains(&i) { c == b'-' } else { c.is_ascii_digit() || (b'a'..=b'f').contains(&c) })
+        || model.is_empty() || model.len() > 200 || !model.as_bytes()[0].is_ascii_alphanumeric()
+        || !model.bytes().all(|c| c.is_ascii_alphanumeric() || b"._:/[]-".contains(&c)) {
+        return Err("Invalid model selection".into());
+    }
+    let state = state.0.lock().await;
+    let connection = state.as_ref().ok_or("Connect first")?;
+    if connection.child.is_none() { return Err("Disconnected; nothing sent".into()); }
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/model", connection.port)).bearer_auth(&connection.token)
+        .json(&serde_json::json!({"thread":thread,"request_id":request_id,"model":model})).send().await
+        .map_err(|_| "Model selection delivery unknown; inspect status, never retry automatically")?;
+    if !response.status().is_success() { return Err("Model selection unconfirmed; inspect status".into()); }
+    response.json().await.map_err(|_| "Model selection response unavailable; inspect status".into())
+}
+#[tauri::command]
+async fn reconcile_submission(payload: Value, state: tauri::State<'_, Backend>) -> Result<Value, String> {
+    let object = payload.as_object().ok_or("Invalid reconciliation")?;
+    let received = match payload["decision"].as_str() { Some("received") => true, Some("close-unresolved") => false, _ => return Err("Invalid decision".into()) };
+    let mut fields = vec!["thread", "request_id", "evidence_token", "decision", "reason"];
+    if received { fields.push("candidate_uuid"); }
+    if object.len() != fields.len() || object.keys().any(|k| !fields.contains(&k.as_str())) { return Err("Invalid fields".into()); }
+    for (key, length) in [("thread",64), ("evidence_token",64), ("request_id",36)] {
+        let value = payload[key].as_str().ok_or("Invalid identity")?;
+        if value.len() != length || !value.bytes().enumerate().all(|(i,c)| if length == 36 && [8,13,18,23].contains(&i) { c == b'-' } else { c.is_ascii_digit() || (b'a'..=b'f').contains(&c) }) { return Err("Invalid identity".into()); }
+    }
+    if received {
+        let value = payload["candidate_uuid"].as_str().ok_or("Invalid candidate")?;
+        if value.len() != 36 || !value.bytes().enumerate().all(|(i,c)| if [8,13,18,23].contains(&i) { c == b'-' } else { c.is_ascii_digit() || (b'a'..=b'f').contains(&c) }) { return Err("Invalid candidate".into()); }
+    }
+    let reason = payload["reason"].as_str().ok_or("Reason required")?;
+    if reason.trim().is_empty() || reason.len() > 2000 || reason.chars().any(char::is_control) { return Err("Bounded reason required".into()); }
+    let state = state.0.lock().await;
+    let connection = state.as_ref().ok_or("Connect first")?;
+    if connection.child.is_none() { return Err("Disconnected".into()); }
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/reconcile", connection.port)).bearer_auth(&connection.token).json(&payload).send().await.map_err(|_| "Resolution uncertain; inspect status, never retry automatically")?;
+    if !response.status().is_success() { return Err("Evidence stale or resolution rejected; review again".into()); }
+    response.json().await.map_err(|_| "Resolution response unavailable; inspect status".into())
 }
 #[tauri::command]
 async fn queue_action(payload: Value, state: tauri::State<'_, Backend>) -> Result<Value, String> {
@@ -300,7 +353,9 @@ async fn queue_action(payload: Value, state: tauri::State<'_, Backend>) -> Resul
         "resume" | "pause" | "sendnext" | "tick" => &[],
         _ => return Err("Unsupported queue action".into()),
     };
-    if object.len() != 2 + extras.len() || object.keys().any(|k| k != "action" && k != "thread" && !extras.contains(&k.as_str())) { return Err("Invalid queue fields".into()); }
+    let has_image = action == "enqueue" && object.contains_key("attachment_ids");
+    if has_image && payload["attachment_ids"].as_array().map_or(true, |ids| ids.len() != 1 || ids[0].as_str().map_or(true, |s| s.len() != 36)) { return Err("Invalid screenshot references".into()); }
+    if object.len() != 2 + extras.len() + usize::from(has_image) || object.keys().any(|k| k != "action" && k != "thread" && !(has_image && k == "attachment_ids") && !extras.contains(&k.as_str())) { return Err("Invalid queue fields".into()); }
     if action == "configure" && !payload["background"].is_boolean() { return Err("Background must be a boolean".into()); }
     let thread = payload["thread"].as_str().ok_or("Invalid thread")?;
     if thread.len() != 64 || !thread.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) { return Err("Invalid thread".into()); }
@@ -322,7 +377,7 @@ async fn queue_action(payload: Value, state: tauri::State<'_, Backend>) -> Resul
 }
 #[tauri::command]
 async fn dictation_transcribe(payload: Value, state: tauri::State<'_, Backend>) -> Result<Value, String> {
-    // Bound IPC before serialization; the companion validates encoding, decoded
+    // Bound IPC before serialization; the Harken server validates encoding, decoded
     // audio size, provider/MIME allowlists and vocabulary again before processing.
     let object = payload.as_object().ok_or("Invalid dictation object")?;
     let fields = ["provider", "audio_base64", "mime", "vocabulary", "context"];
@@ -353,13 +408,32 @@ async fn dictation_transcribe(payload: Value, state: tauri::State<'_, Backend>) 
     let response = client.post(format!("http://127.0.0.1:{}/api/dictation", port))
         .bearer_auth(&token).header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body).send().await.map_err(|_| "Transcription not confirmed; no automatic retry.")?;
-    if !response.status().is_success() { return Err("Transcription failed; check companion provider configuration. No automatic retry.".into()); }
+    if !response.status().is_success() { return Err("Transcription failed; check Harken server provider configuration. No automatic retry.".into()); }
     response.json().await.map_err(|_| "Invalid transcription response; no automatic retry.".into())
+}
+#[tauri::command]
+async fn upload_attachment(payload: Value, state: tauri::State<'_, Backend>) -> Result<Value, String> {
+    let object = payload.as_object().ok_or("Invalid screenshot")?;
+    let fields = ["thread", "upload_id", "mime", "data_base64"];
+    if object.len() != fields.len() || object.keys().any(|k| !fields.contains(&k.as_str()))
+        || payload["thread"].as_str().map_or(true, |s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()))
+        || payload["upload_id"].as_str().map_or(true, |s| s.len() != 36)
+        || payload["mime"].as_str().map_or(true, |s| !["image/png", "image/jpeg"].contains(&s))
+        || payload["data_base64"].as_str().map_or(true, |s| s.is_empty() || s.len() > 6990508) {
+        return Err("Use one PNG/JPEG screenshot up to 5 MiB".into());
+    }
+    let state = state.0.lock().await;
+    let connection = state.as_ref().ok_or("Connect first")?;
+    if connection.child.is_none() { return Err("Disconnected; nothing uploaded".into()); }
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(30)).build().map_err(|_| "Cannot create HTTP client")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/attachments", connection.port)).bearer_auth(&connection.token).json(&payload).send().await.map_err(|_| "Upload unconfirmed; prompt not sent")?;
+    if !response.status().is_success() { return Err("Screenshot rejected; prompt not sent".into()); }
+    response.json().await.map_err(|_| "Upload response unavailable; prompt not sent".into())
 }
 fn main() {
     tauri::Builder::default()
         .manage(Backend::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, get_json, send_prompt, queue_action, dictation_transcribe])
+        .invoke_handler(tauri::generate_handler![connect, disconnect, get_json, send_prompt, model_select, reconcile_submission, queue_action, dictation_transcribe, upload_attachment])
         .build(tauri::generate_context!())
         .expect("Cannot initialize Harken")
         .run(|app, event| {

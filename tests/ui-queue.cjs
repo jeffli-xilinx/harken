@@ -1,5 +1,5 @@
 'use strict';
-// Mocked browser only: no live companion or prompt dispatch.
+// Mocked browser only: no live Harken server or prompt dispatch.
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http'), os = require('node:os');
@@ -39,7 +39,7 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
       await route.fulfill({json:data});
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/#token=synthetic`);
-    await page.getByRole('button',{name:/Queue fixture/}).click();
+    await page.locator('button.thread').filter({hasText:'Queue fixture'}).click();
     assert.equal(await page.locator('#send-ack').count(),0);
     await page.locator('#prompt').fill('Queued fixture prompt');
     await page.waitForFunction(()=>!document.getElementById('send-button').disabled);

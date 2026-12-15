@@ -29,10 +29,11 @@ const assert = require('node:assert/strict'), http = require('node:http'), fs = 
   await route.fulfill({json:data});
  });
  await page.goto(`http://127.0.0.1:${server.address().port}/#token=fixture`);
- await page.getByRole('button',{name:/Voice fixture/}).click();
+ await page.locator('button.thread').filter({hasText:'Voice fixture'}).click();
  await page.waitForFunction(()=>document.querySelector('article'));
+ await page.locator('#settings-trigger').click();
  await page.locator('#dictation summary').click();
- await page.locator('#auto-read').check(); await page.evaluate(()=>refresh());
+ await page.locator('#auto-read').check(); await page.locator('#settings-close').click(); await page.evaluate(()=>refresh());
  assert.deepEqual(await page.evaluate(()=>window.spoken),[]);
  messages.push({id:'new',role:'assistant',text:'New answer\n\n```js\nsecretCode()\n```'});
  await page.evaluate(()=>refresh()); await page.waitForFunction(()=>window.spoken.length===1);
@@ -48,11 +49,21 @@ const assert = require('node:assert/strict'), http = require('node:http'), fs = 
  await page.locator('#speech-stop').click();
  await page.locator('#handsfree').click();
  await page.waitForFunction(()=>dictRecorder?.state==='recording');
+ assert.equal(await page.locator('#handsfree').getAttribute('aria-pressed'),'true');
+ assert.equal(await page.locator('#handsfree svg').count(),1);
+ assert.equal(await page.locator('#handsfree').textContent(),'');
+ assert.equal(await page.locator('#prompt').isVisible(),false);
+ assert.equal(await page.locator('#recording-progress').isVisible(),true);
+ await page.evaluate(()=>voiceTranscript('First dictated line\nSecond dictated line\nThird dictated line\nFourth dictated line',voiceEpoch,selected));
+ assert.equal(await page.locator('#prompt').isVisible(),true);
+ assert((await page.locator('#prompt').boundingBox()).height > 60);
+ await page.evaluate(()=>voiceTranscript('discard',voiceEpoch,selected));
  await page.evaluate(()=>voiceTranscript('please send it now',voiceEpoch,selected));
  assert.equal(sends.length,0); assert.equal(await page.locator('#prompt').inputValue(),'please send it now');
  await page.evaluate(()=>voiceTranscript('Send it. Send it. Send it.',voiceEpoch,selected));
  assert.equal(sends.length,0); assert.equal(await page.evaluate(()=>handsfree),false);
  assert.equal(await page.locator('#prompt').inputValue(),'please send it now');
+ if (await page.locator('#settings-dialog').isVisible()) await page.locator('#settings-close').click();
  await page.locator('#handsfree').click(); await page.waitForFunction(()=>Boolean(dictRecorder));
  await page.evaluate(()=>voiceTranscript('discard!',voiceEpoch,selected)); assert.equal(await page.locator('#prompt').inputValue(),'');
  await page.evaluate(()=>{voiceTranscript('/clear',voiceEpoch,selected);voiceTranscript('send it',voiceEpoch,selected);}); assert.equal(sends.length,0);
@@ -63,9 +74,11 @@ const assert = require('node:assert/strict'), http = require('node:http'), fs = 
  await page.waitForFunction(()=>dictRecorder?.state==='recording');
  await page.evaluate(()=>{speakText('Again');voiceTranscript('stop listening',voiceEpoch,selected);window.utterance.onend();});
  await page.waitForTimeout(100); assert.equal(await page.evaluate(()=>handsfree),false); assert.equal(await page.evaluate(()=>Boolean(dictRecorder)),false);
+ if (await page.locator('#settings-dialog').isVisible()) await page.locator('#settings-close').click();
  await page.locator('#handsfree').click(); await page.waitForFunction(()=>Boolean(dictRecorder)); await page.keyboard.press('Escape');
  await page.waitForTimeout(100); assert.equal(await page.evaluate(()=>handsfree),false);
  await page.locator('#prompt').fill('');
+ if (await page.locator('#settings-dialog').isVisible()) await page.locator('#settings-close').click();
  await page.locator('#handsfree').click(); await page.waitForFunction(()=>Boolean(dictRecorder));
  // Real detector path: silent calibration, >=300ms voiced frames, then 1500ms silence.
  await page.waitForTimeout(200); await page.evaluate(()=>window.level=3);

@@ -28,11 +28,11 @@ no auto-grant handler, unrelated web-resource hook or security bypass is added.
 The existing CSP and local-content IPC scope are unchanged. User denial must be
 honored; an OS-level microphone denial cannot be fixed by frontend feature checks.
 
-The native bridge only posts to the connected companion's /api/dictation with
+The native bridge only posts to the connected Harken server's /api/dictation with
 its in-memory bearer token. It caps base64 audio at the encoded 10 MiB limit and
 serialized JSON at 14 MiB, validates bounded fields, uses a 110-second timeout,
-and never reconnects/retries a transcription. The companion remains authoritative
+and never reconnects/retries a transcription. The Harken server remains authoritative
 for decoded audio, provider and vocabulary validation. Provider credentials stay
-on the companion host; they are never sent to the WebView. Delete/Stop discards
+on the Harken server host; they are never sent to the WebView. Delete/Stop discards
 late results but cannot cancel a native request already processing remotely.
 No audio, real microphone, paid provider or Windows runtime was used in tests.

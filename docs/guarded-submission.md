@@ -8,7 +8,7 @@ Herdr 0.8.0's bundled request schema exposes `AgentPromptParams` with `target`, 
 
 `AgentInfo` exposes pane ID, terminal ID, Claude session reference, lifecycle status, revisions, `interactive_ready`, and state labels. None is a documented versioned, empty-draft assertion. The full installed request contract contains no draft guard, input lease, expected-session condition, or request idempotency primitive.
 
-Therefore a companion-only check followed by `agent prompt` cannot establish the required safety. A companion mutex does not serialize local terminal typing, pane reuse, another controller, or the actual agent's input UI state.
+Therefore a Harken server-only check followed by `agent prompt` cannot establish the required safety. A Harken server mutex does not serialize local terminal typing, pane reuse, another controller, or the actual agent's input UI state.
 
 ## Required backend operation (proposed contract, not an existing API)
 

@@ -1,2 +1,2 @@
-"""Harken companion package. Importing it starts no services."""
-__version__ = '0.1.0'
+"""Harken server package. Importing it starts no services."""
+__version__ = '0.2.0'

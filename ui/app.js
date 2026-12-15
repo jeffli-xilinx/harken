@@ -1,8 +1,49 @@
 'use strict';
 const $ = id => document.getElementById(id) || ({'outgoing-message': outgoingNode, 'outgoing-text': outgoingTextNode, 'delivery-status': deliveryNode})[id];
+// Only trusted static SVG enters innerHTML; labels remain text/attributes.
+// Claude starburst: pinned T3 asset; see ui/THIRD_PARTY_NOTICES.
+const claudeProviderIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" aria-hidden="true" focusable="false" data-provider-icon="claude" preserveAspectRatio="xMidYMid" viewBox="0 0 256 257"><path fill="#D97757" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"></path></svg>';
+const controlPaths = {
+  send: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  pending: '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
+  queue: '<path d="M4 6h12M4 12h8M4 18h8m5-3 3 3-3 3m-4-3h7"/>',
+  model: '<rect x="5" y="5" width="14" height="14" rx="4"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>',
+  handsfree: '<path d="M4 13v-1a8 8 0 0 1 16 0v1M4 12H3v6h4v-6H4m16 0h1v6h-4v-6h3M17 18v1a2 2 0 0 1-2 2h-3"/>',
+  stop: '<path d="M4 10h4l5-4v12l-5-4H4zM17 9l5 6m0-6-5 6"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  settings: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/>'
+};
+function controlIcon(name) {
+  return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + controlPaths[name] + '</svg>';
+}
+$('model-trigger').insertAdjacentHTML('afterbegin', controlIcon('model'));
+const modelCliLabel = document.createElement('span'); modelCliLabel.id = 'model-cli-label';
+$('model-label').before(modelCliLabel);
+document.querySelector('.composer-actions').prepend(document.querySelector('.picker-anchor'));
+$('settings-trigger').innerHTML = controlIcon('settings');
+$('settings-trigger').setAttribute('aria-label', 'Settings'); $('settings-trigger').title = 'Settings';
+const settingsDialog = $('settings-dialog');
+let settingsReturnFocus = null;
+function openSettings() {
+  if (settingsDialog.open) return;
+  settingsReturnFocus = document.activeElement;
+  settingsDialog.showModal();
+  $('settings-trigger').setAttribute('aria-expanded', 'true');
+}
+$('settings-trigger').onclick = openSettings;
+$('settings-close').onclick = () => settingsDialog.close();
+settingsDialog.addEventListener('close', () => {
+  $('settings-trigger').setAttribute('aria-expanded', 'false');
+  if (settingsReturnFocus?.isConnected) settingsReturnFocus.focus();
+});
+settingsDialog.addEventListener('click', event => {
+  if (event.target !== settingsDialog) return;
+  const rect = settingsDialog.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) settingsDialog.close();
+});
 const desktop = Boolean(window.__TAURI__?.core?.invoke);
 const invoke = (command, args) => window.__TAURI__.core.invoke(command, args);
-let desktopConnected = false;
+let desktopConnected = false, connectedTarget = '';
 let connectionGeneration = 0;
 let token = desktop ? '' : new URLSearchParams(location.hash.slice(1)).get('token') || '';
 // Keep authentication only for this tab's lifetime, including page refreshes.
@@ -100,7 +141,56 @@ function updateActivity() {
 setInterval(updateActivity, 1000);
 let sendEnabled = false, sending = false;
 const drafts = new Map(), submissions = new Map(), statusReady = new Set();
-const scope = () => desktop ? $('ssh-target').value.trim() : location.host;
+const screenshotDrafts = new Map();
+let attachmentsEnabled = false, uploadingScreenshot = false;
+const screenshotStrip = document.createElement('div'); screenshotStrip.id = 'screenshot-preview';
+document.querySelector('.composer').before(screenshotStrip);
+const screenshotPicker = document.createElement('input'); screenshotPicker.type = 'file'; screenshotPicker.accept = 'image/png,image/jpeg'; screenshotPicker.hidden = true;
+const screenshotButton = document.createElement('button'); screenshotButton.type = 'button'; screenshotButton.id = 'attach-screenshot'; screenshotButton.setAttribute('aria-label', 'Attach screenshot'); screenshotButton.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m8 13 7-7a3 3 0 0 1 4 4l-9 9a5 5 0 0 1-7-7l9-9M6 15l9-9"/></svg>'; screenshotButton.title = 'PNG/JPEG, 5 MiB. Uploaded to Harken server host only when you Send. File reference, not native attachment.';
+$('prompt').before(screenshotButton, screenshotPicker);
+screenshotButton.onclick = () => screenshotPicker.click();
+function renderScreenshot() {
+  screenshotStrip.replaceChildren();
+  screenshotButton.disabled = !selected || !attachmentsEnabled || uploadingScreenshot || sending;
+  const shot = screenshotDrafts.get(selected);
+  if (!shot) return;
+  const img = document.createElement('img'); img.src = shot.url; img.alt = 'Unsent screenshot preview';
+  const label = document.createElement('span'); label.textContent = 'Screenshot: uploads to host on Send; CLI file reference. Refresh drops unsent images.';
+  const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Remove'; remove.disabled = uploadingScreenshot || sending;
+  remove.onclick = () => { URL.revokeObjectURL(shot.url); screenshotDrafts.delete(selected); composer(); };
+  screenshotStrip.append(img, label, remove);
+}
+function addScreenshot(file) {
+  if (!selected || !attachmentsEnabled || sending || uploadingScreenshot) { $('notice').textContent = 'Screenshot upload unavailable. Enable sending and install Pillow on the Harken server.'; return; }
+  if (!['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 5 * 1024 * 1024) { $('notice').textContent = 'Use one PNG/JPEG up to 5 MiB (16 megapixels maximum).'; return; }
+  if (screenshotDrafts.has(selected)) { $('notice').textContent = 'One screenshot per prompt. Remove the existing image first.'; return; }
+  screenshotDrafts.set(selected, {file, url:URL.createObjectURL(file), upload_id:crypto.randomUUID()}); composer();
+}
+screenshotPicker.onchange = () => { if (screenshotPicker.files[0]) addScreenshot(screenshotPicker.files[0]); screenshotPicker.value = ''; };
+$('prompt').addEventListener('paste', event => {
+  const images = [...(event.clipboardData?.items || [])].filter(item => item.kind === 'file' && item.type.startsWith('image/'));
+  if (!images.length) return;
+  event.preventDefault(); if (images.length !== 1) { $('notice').textContent = 'Paste one screenshot at a time.'; return; }
+  const file = images[0].getAsFile(); if (file) addScreenshot(file);
+});
+async function prepareScreenshot(id, generation, text) {
+  const shot = screenshotDrafts.get(id);
+  if (!shot) return [];
+  if (text.trimStart().startsWith('/') || text.trimStart().startsWith('<')) throw new Error('Screenshots cannot accompany commands.');
+  if (!shot.attachment_id) {
+    const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.onerror = reject; reader.readAsDataURL(shot.file); });
+    if (selected !== id || generation !== connectionGeneration) throw new Error('Thread or connection changed; nothing sent.');
+    const payload = {thread:id, upload_id:shot.upload_id, mime:shot.file.type, data_base64:data};
+    let result;
+    if (desktop) result = await invoke('upload_attachment', {payload});
+    else { const response = await fetch('/api/attachments', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:AbortSignal.timeout(30000)}); result = await response.json(); if (!response.ok) throw new Error(result.error || 'Screenshot rejected'); }
+    if (result.attachment_id !== shot.upload_id) throw new Error('Invalid screenshot acknowledgement');
+    shot.attachment_id = result.attachment_id;
+  }
+  if (selected !== id || generation !== connectionGeneration || $('prompt').value !== text || screenshotDrafts.get(id) !== shot) throw new Error('Draft, thread or connection changed; nothing sent.');
+  return [shot.attachment_id];
+}
+const scope = () => desktop ? connectedTarget : location.host;
 const storageKey = (kind, id) => 'harken.' + kind + '.' + scope() + '.' + id;
 function saved(kind, id, fallback = null) {
   try { return JSON.parse(sessionStorage.getItem(storageKey(kind, id))) ?? fallback; } catch { return fallback; }
@@ -112,7 +202,7 @@ let queueEnabled = false, queueBusy = false;
 const queues = new Map();
 let queueEditing = null;
 const queuePanel = document.createElement('section'); queuePanel.id = 'prompt-queue'; queuePanel.hidden = true;
-$('prompt').parentElement.before(queuePanel);
+document.querySelector('.composer').before(queuePanel);
 async function queueAction(action, extra = {}) {
   const id = selected, generation = connectionGeneration;
   if (!id || queueBusy || !statusReady.has(id)) return;
@@ -149,7 +239,7 @@ function renderQueue() {
   if (queueEditing?.thread === selected) return;
   queueEditing = null;
   const q = queues.get(selected); queuePanel.replaceChildren();
-  queuePanel.hidden = !queueEnabled || !q || (!q.items?.length && !saved('enqueueUnknown', selected));
+  queuePanel.hidden = !queueEnabled || !q || (!q.items?.some(i => !['submitted','observed','acknowledged','closed-unresolved','discarded','removed'].includes(i.state)) && !saved('enqueueUnknown', selected));
   if (queuePanel.hidden) return;
   if (saved('enqueueUnknown', selected)) { const warning = document.createElement('p'); warning.textContent = 'Enqueue unconfirmed. Draft preserved. Do not enqueue again; inspect status.'; queuePanel.append(warning); }
   const backgroundLabel = document.createElement('label');
@@ -165,7 +255,7 @@ function renderQueue() {
     button.onclick = () => queueAction(action); queuePanel.append(button);
   }
   for (const item of q.items || []) {
-    if (['submitted','observed','removed'].includes(item.state)) continue;
+    if (['submitted','observed','acknowledged','closed-unresolved','discarded','removed'].includes(item.state)) continue;
     const card = document.createElement('div'); card.className = 'queued-card';
     const text = document.createElement('div'); text.textContent = item.text; card.append(text);
     const state = document.createElement('small'); state.textContent = item.state; card.append(state);
@@ -197,7 +287,7 @@ clearLabel.textContent = 'Clear agent context? Harken will not delete saved tran
 const clearConfirm = document.createElement('button'); clearConfirm.type = 'button'; clearConfirm.textContent = 'Confirm /clear';
 const clearCancel = document.createElement('button'); clearCancel.type = 'button'; clearCancel.textContent = 'Cancel';
 clearPanel.append(clearLabel, clearConfirm, clearCancel);
-$('prompt').parentElement.append(clearPanel);
+document.querySelector('.composer').before(clearPanel);
 function cancelClear() { clearApproval = null; clearPanel.hidden = true; }
 clearCancel.onclick = cancelClear;
 // Enter in the composer only opens this panel; it never approves it.
@@ -206,20 +296,95 @@ clearPanel.addEventListener('keydown', event => {
   if (event.key === 'Escape') cancelClear();
 });
 clearConfirm.onclick = () => submitPrompt(true);
+let sizedDraft = null, sizedWidth = null, sizedFont = null, sizedViewport = null;
+function sizeDraft() {
+  const input = $('prompt'), font = getComputedStyle(input).font;
+  input.closest('.composer').classList.toggle('has-draft', Boolean(input.value));
+  const viewportHeight = window.visualViewport?.height || innerHeight;
+  if (!input.clientWidth || (sizedDraft === input.value && sizedWidth === input.clientWidth && sizedFont === font && sizedViewport === viewportHeight)) return;
+  sizedDraft = input.value; sizedWidth = input.clientWidth; sizedFont = font; sizedViewport = viewportHeight;
+  input.style.height = '40px';
+  const maxHeight = Math.max(80, Math.min(260, Math.floor(viewportHeight * 0.35)));
+  const height = input.value ? Math.max(40, Math.min(maxHeight, input.scrollHeight)) : 40;
+  input.style.height = height + 'px';
+  input.style.overflowY = input.scrollHeight > maxHeight && input.value ? 'auto' : 'hidden';
+  input.closest('.composer').classList.toggle('expanded', height > 44);
+}
+window.addEventListener('resize', sizeDraft);
+window.visualViewport?.addEventListener('resize', sizeDraft);
+const resolveButton = document.createElement('button');
+resolveButton.type = 'button'; resolveButton.textContent = 'Resolve delivery'; resolveButton.hidden = true;
+const receiptDialog = document.createElement('dialog');
+receiptDialog.setAttribute('aria-label', 'Resolve delivery');
+receiptDialog.innerHTML = '<h2>Resolve delivery</h2><p>No prompt will be sent. Review the original draft and first saved user turn, including combined text.</p><h3>Original request</h3><pre id="receipt-original"></pre><h3>First receipt candidate</h3><select id="receipt-choice" aria-label="Receipt candidate"></select><pre id="receipt-candidate"></pre><label><input type="checkbox" id="receipt-confirm"> I explicitly confirm the selected user turn includes this request, including any combined text.</label><label>Reason (required)<input id="receipt-reason" maxlength="500"></label><p id="receipt-result" role="status"></p><button type="button" id="receipt-refresh">Refresh evidence</button><button type="button" id="receipt-received">Confirm received</button><button type="button" id="receipt-close-unresolved">Close without resending</button><button type="button" id="receipt-cancel" autofocus>Cancel</button>';
+document.body.append(receiptDialog);
+let receiptEvidence = null, receiptBusy = false;
+function receiptControls() {
+  $('receipt-received').disabled = receiptBusy || !receiptEvidence || !$('receipt-choice').value || !$('receipt-confirm').checked || !$('receipt-reason').value.trim();
+  $('receipt-close-unresolved').disabled = receiptBusy || !receiptEvidence || !$('receipt-reason').value.trim();
+}
+receiptDialog.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+$('receipt-cancel').onclick = () => receiptDialog.close();
+receiptDialog.addEventListener('close', () => { receiptEvidence = null; resolveButton.focus(); });
+$('receipt-reason').oninput = receiptControls; $('receipt-confirm').onchange = receiptControls;
+$('receipt-choice').onchange = () => {
+  $('receipt-candidate').textContent = receiptEvidence?.candidates.find(c => c.uuid === $('receipt-choice').value)?.text || '';
+  $('receipt-confirm').checked = false; receiptControls();
+};
+async function reviewReceipt() {
+  const id = selected; receiptEvidence = null; receiptControls();
+  $('receipt-original').textContent = ''; $('receipt-candidate').textContent = ''; $('receipt-choice').replaceChildren();
+  $('receipt-confirm').checked = false; $('receipt-reason').value = ''; $('receipt-result').textContent = 'Loading current server evidence...';
+  try {
+    const result = await api('/api/reconciliation?thread=' + encodeURIComponent(id));
+    if (!receiptDialog.open || selected !== id) return;
+    receiptEvidence = result.evidence;
+    $('receipt-original').textContent = receiptEvidence.text;
+    const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Select a receipt to confirm'; $('receipt-choice').append(placeholder);
+    for (const c of receiptEvidence.candidates) { const option = document.createElement('option'); option.value = c.uuid; option.textContent = c.uuid + (c.timestamp ? ' - ' + c.timestamp : ''); $('receipt-choice').append(option); }
+    $('receipt-result').textContent = receiptEvidence.candidates.length ? 'Select and review the exact candidate. Receipt does not mean completion.' : 'No bounded ordinary user candidate. Closing does not assert receipt.';
+  } catch (_) { $('receipt-result').textContent = 'Evidence unavailable or changed. Refresh to review again; nothing resent.'; }
+  receiptControls();
+}
+resolveButton.onclick = () => { receiptDialog.showModal(); $('receipt-cancel').focus(); reviewReceipt(); };
+$('receipt-refresh').onclick = reviewReceipt;
+async function resolveReceipt(decision, event) {
+  if (receiptBusy || !receiptEvidence || selected !== receiptEvidence.thread) return;
+  const evidence = receiptEvidence;
+  const payload = {thread:evidence.thread, request_id:evidence.request_id, evidence_token:evidence.evidence_token, decision, reason:$('receipt-reason').value};
+  if (decision === 'received') { if (!$('receipt-confirm').checked || !$('receipt-choice').value) return; payload.candidate_uuid = $('receipt-choice').value; }
+  if (!payload.reason.trim()) return;
+  receiptBusy = true; receiptControls(); receiptEvidence = null;
+  try {
+    let result;
+    if (desktop) result = await invoke('reconcile_submission', {payload});
+    else { const response = await fetch('/api/reconcile', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload)}); if (!response.ok) throw new Error('Rejected'); result = await response.json(); }
+    const local = submissions.get(evidence.thread) || saved('submission', evidence.thread) || {};
+    const record = {...local, text:evidence.text, ...result.submission}; submissions.set(evidence.thread, record); save('submission', evidence.thread, record);
+    // Preserve the original draft. composer disarms unchanged manually resolved text.
+    receiptDialog.close(); composer();
+  } catch (_) { $('receipt-result').textContent = 'Resolution unconfirmed or stale. Inspect status and refresh evidence; never retry automatically.'; }
+  finally { receiptBusy = false; receiptControls(); }
+}
+$('receipt-received').onclick = event => resolveReceipt('received', event);
+$('receipt-close-unresolved').onclick = event => resolveReceipt('close-unresolved', event);
 function composer() {
   if (clearApproval && (clearApproval.id !== selected || clearApproval.text !== $('prompt').value || clearApproval.generation !== connectionGeneration)) cancelClear();
   const thread = threads.find(t => t.id === selected);
   const record = submissions.get(selected) || saved('submission', selected);
   const pending = record && ['unknown', 'submitted'].includes(record.state);
-  const available = sendEnabled && thread && (['idle', 'done'].includes(thread.status) || shouldQueue()) && (!pending || (record.state === 'submitted' && shouldQueue())) && !saved('enqueueUnknown', selected) && !queueBusy && !sending && statusReady.has(selected) && (!desktop || desktopConnected);
+  const available = sendEnabled && thread && (['idle', 'done'].includes(thread.status) || shouldQueue()) && (!pending || (record.state === 'submitted' && shouldQueue())) && !(['acknowledged', 'closed-unresolved'].includes(record?.state) && $('prompt').value === record?.text) && !saved('enqueueUnknown', selected) && !queueBusy && !sending && statusReady.has(selected) && (!desktop || desktopConnected);
   // Drafting is local and must not depend on agent readiness or send consent.
   $('prompt').disabled = !thread;
-  $('prompt').placeholder = thread ? 'Write a message...' : 'Select a thread to write a message...';
-  $('send-button').disabled = !available || !$('prompt').value.trim();
+  $('prompt').placeholder = 'Message Coding Buddy';
+  sizeDraft();
+  $('send-button').disabled = !available || uploadingScreenshot || (!$('prompt').value.trim() && !screenshotDrafts.has(selected));
+  renderScreenshot();
   $('send-warning').textContent = sendEnabled ? 'Coordinated LIVE mode: NOT fully safe. Herdr has no atomic expected-identity or empty-draft check. Commands: /cost, /context; /clear clears context; /compact compresses context and may take time. Both require separate confirmation, neither deletes saved history. No terminal approvals or automatic resend.' : 'Sending and model changes are disabled. No new agent or copied conversation.';
+  $('send-warning').hidden = true;
   const reason = !thread ? 'Select a thread.'
-    : !sendEnabled ? 'Restart the companion with --enable-send and open its new token URL.'
-    : desktop && !desktopConnected ? 'Reconnect to the companion.'
+    : !sendEnabled ? 'Restart the Harken server with --enable-send and open its new token URL.'
+    : desktop && !desktopConnected ? 'Reconnect to the Harken server.'
     : sending ? 'Submitting your message... Do not resend.'
     : shouldQueue() ? 'Queue an ordinary prompt for a future idle turn. Paused queues require explicit Resume.'
     : pending ? (record.state === 'submitted' ? 'Sent to Herdr. Waiting for the message to appear in the session transcript...' : 'Delivery uncertain. Your draft is preserved. Inspect the original terminal; do not resend.')
@@ -227,16 +392,23 @@ function composer() {
     : !statusReady.has(selected) ? 'Waiting for submission-status verification. Check the connection notice above.'
     : !$('prompt').value.trim() ? 'Type a message.' : 'Ready to send.';
   $('send-button').title = reason;
-  $('send-button').textContent = sending ? 'Sending...' : shouldQueue() ? 'Queue' : pending ? 'Pending' : 'Send';
+  $('send-button').innerHTML = controlIcon(sending || pending ? 'pending' : shouldQueue() ? 'queue' : 'send');
+  $('send-button').setAttribute('aria-busy', String(sending));
   renderQueue();
   $('delivery-status').dataset.state = sending ? 'sending' : pending ? record.state : !available && $('prompt').value.trim() ? 'blocked' : 'ready';
   const outgoing = $('outgoing-message');
-  outgoing.hidden = !(record && ['unknown', 'submitted', 'rejected'].includes(record.state));
+  outgoing.hidden = !(record && ['unknown', 'submitted', 'rejected', 'acknowledged', 'closed-unresolved'].includes(record.state));
   $('outgoing-text').textContent = outgoing.hidden ? '' : record.text || '';
-  $('delivery-status').textContent = record?.state === 'submitted' ? 'Sending... Waiting for session confirmation.'
+  const deliveryAge = record?.startedAt ? Date.now() - record.startedAt : Infinity;
+  $('delivery-status').textContent = record?.state === 'submitted' ? (deliveryAge < 20000 ? 'Submitted. Waiting for session confirmation.' : 'Delivery could not be matched to the transcript. It may already have arrived. Do not resend; check the terminal.')
     : record?.state === 'unknown' ? (sending ? 'Sending...' : 'Delivery not confirmed. Do not resend; check the terminal.')
-    : record?.state === 'rejected' ? 'Not sent: ' + record.detail : '';
-  $('send-button').setAttribute('aria-label', available ? 'Send' : reason);
+    : record?.state === 'rejected' ? 'Not sent: ' + record.detail
+    : record?.state === 'acknowledged' ? 'Receipt explicitly acknowledged by you. Not proof of completion. Queue paused; Resume manually.'
+    : record?.state === 'closed-unresolved' ? 'Closed without resending. Receipt remains unproven. Queue paused; Resume manually.' : '';
+  resolveButton.hidden = true; // Receipt uncertainty expires automatically; no review workflow.
+  resolveButton.disabled = !thread || !['idle', 'done'].includes(thread.status);
+  outgoing.append(resolveButton);
+  $('send-button').setAttribute('aria-label', sending ? 'Sending' : available ? 'Send' : pending ? 'Pending: ' + reason : reason);
   // The transient message lives in the timeline and survives conversation redraws.
   if (outgoing.parentElement !== $('messages')) $('messages').append(outgoing);
   updateActivity();
@@ -270,14 +442,24 @@ function validRename(text) {
 }
 async function submitPrompt(confirmedAction = false) {
   if ($('send-button').disabled) { cancelClear(); return; }
-  const id = selected, generation = connectionGeneration, text = $('prompt').value;
+  const id = selected, generation = connectionGeneration, originalText = $('prompt').value;
+  let attachmentIds = [];
+  if (screenshotDrafts.has(id)) {
+    uploadingScreenshot = true; composer();
+    try { attachmentIds = await prepareScreenshot(id, generation, originalText); }
+    catch (error) { $('notice').textContent = error.message || 'Screenshot upload failed. Draft preserved; nothing sent.'; return; }
+    finally { uploadingScreenshot = false; composer(); }
+  }
+  const text = originalText || (attachmentIds.length ? 'Please inspect this screenshot.' : '');
   if (shouldQueue()) {
     if (text.trimStart().startsWith('/') || text.trimStart().startsWith('<') || new TextEncoder().encode(text).length > 32768 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text)) {
       $('notice').textContent = 'Queue accepts ordinary text only, at most 32 KiB. Commands cannot be queued.'; return;
     }
-    await queueAction('enqueue', {item_id:crypto.randomUUID(), text}); return;
+    await queueAction('enqueue', {item_id:crypto.randomUUID(), text, ...(attachmentIds.length ? {attachment_ids:attachmentIds} : {})});
+    if (!saved('enqueueUnknown', id) && attachmentIds.length) { URL.revokeObjectURL(screenshotDrafts.get(id).url); screenshotDrafts.delete(id); composer(); }
+    return;
   }
-  if (['/clear', '/compact'].includes(text)) {
+  if (text === '/compact') {
     if (!confirmedAction) {
       clearPanel.id = text === '/compact' ? 'compact-confirmation' : 'clear-confirmation';
       clearPanel.setAttribute('aria-label', 'Confirm ' + text + ' context');
@@ -293,7 +475,8 @@ async function submitPrompt(confirmedAction = false) {
   if (new TextEncoder().encode(text).length > 32768 || (text.trimStart().startsWith('<') || (text.trimStart().startsWith('/') && !['/cost', '/context', '/clear', '/compact'].includes(text) && !validRename(text))) || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text)) {
     $('delivery-status').textContent = 'Not sent: use plain text up to 32 KiB, or exactly /cost, /context, or separately confirmed /clear or /compact. Also supported: /rename followed by a single-line name up to 120 bytes. Other commands and control characters are blocked.'; return;
   }
-  const request = {thread: id, request_id: crypto.randomUUID(), text};
+  const request = {thread: id, request_id: crypto.randomUUID(), text, ...(attachmentIds.length ? {attachment_ids:attachmentIds} : {})};
+  if (attachmentIds.length) { URL.revokeObjectURL(screenshotDrafts.get(id).url); screenshotDrafts.delete(id); }
   if (voiceSendTracking?.thread === id && voiceSendTracking.requestId === null) voiceSendTracking.requestId = request.request_id;
   if (confirmedAction) request[text === '/compact' ? 'confirmed_compact' : 'confirmed_clear'] = true;
   const intent = {state:'unknown', text, startedAt:Date.now(), request_id:request.request_id, detail:'Sending; outcome not yet known. Do not resend.'};
@@ -304,7 +487,7 @@ async function submitPrompt(confirmedAction = false) {
   $('messages').scrollTop = $('messages').scrollHeight;
   try {
     let data;
-    if (desktop) data = await invoke('send_prompt', {thread:id, requestId:request.request_id, text, ...(confirmedAction ? (text === '/compact' ? {confirmedCompact:true} : {confirmedClear:true}) : {})});
+    if (desktop) data = await invoke('send_prompt', {thread:id, requestId:request.request_id, text, ...(attachmentIds.length ? {attachmentIds} : {}), ...(confirmedAction ? (text === '/compact' ? {confirmedCompact:true} : {confirmedClear:true}) : {})});
     else {
       const response = await fetch('/api/send', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(request), signal:AbortSignal.timeout(20000)});
       data = await response.json();
@@ -323,6 +506,37 @@ async function submitPrompt(confirmedAction = false) {
 };
 let cliFilter = 'all';
 let inspectedProvider = null;
+const modelCatalogs = new Map(), modelChanges = new Map();
+let switchingModel = false;
+async function loadModelCatalog() {
+  const id = selected, generation = connectionGeneration;
+  if (!id) return;
+  $('picker-status').textContent = 'Loading configured CLI models...';
+  try {
+    const data = await api('/api/models?thread=' + encodeURIComponent(id));
+    if (selected !== id || generation !== connectionGeneration) return;
+    modelCatalogs.set(id, data); updatePicker();
+  } catch { if (selected === id) $('picker-status').textContent = 'Model catalog unavailable. Restart the updated server, or configure the CLI model picker.'; }
+}
+async function selectModel(model) {
+  const id = selected, generation = connectionGeneration;
+  const thread = threads.find(t => t.id === id);
+  if (switchingModel || !sendEnabled || !thread || !['idle','done'].includes(thread.status)) return;
+  const request = {thread:id, model, request_id:crypto.randomUUID()};
+  switchingModel = true; modelChanges.set(id, {model, state:'Requesting model change...'}); updatePicker();
+  try {
+    let data;
+    if (desktop) data = await invoke('model_select', {thread:id, requestId:request.request_id, model});
+    else {
+      const response = await fetch('/api/model', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(request), signal:AbortSignal.timeout(20000)});
+      data = await response.json(); if (!response.ok) throw new Error(data.error || 'Model change not confirmed');
+    }
+    if (generation !== connectionGeneration) return;
+    modelChanges.set(id, {model, state:data.submission?.state === 'rejected' ? 'Rejected: ' + data.submission.detail : 'Requested; awaiting session confirmation (not resent).'});
+    if (data.submission) { submissions.set(id, data.submission); save('submission', id, data.submission); }
+  } catch { if (generation === connectionGeneration) modelChanges.set(id, {model, state:'Delivery unconfirmed. No automatic retry.'}); }
+  finally { switchingModel = false; if (selected === id) updatePicker(); }
+}
 const providerNames = {claude: 'Claude Code', codex: 'Codex'};
 // Adapted from T3 Code ProviderModelPicker.logic.ts at e305ce7; see THIRD_PARTY_NOTICES.
 // Retain the actual session model even when its provider cannot be changed.
@@ -333,12 +547,28 @@ function retainedModelWhileProviderLocked(entry, model) {
 }
 function updatePicker(thread = threads.find(t => t.id === selected)) {
   const active = thread?.cli;
+  const providerIcon = $('model-trigger').querySelector('svg');
+  if (providerIcon.dataset.providerIcon !== (active === 'claude' ? 'claude' : 'generic')) {
+    providerIcon.outerHTML = active === 'claude' ? claudeProviderIcon : controlIcon('model').replace('<svg ', '<svg data-provider-icon="generic" ');
+  }
   const provider = inspectedProvider || active || 'claude';
   const retained = retainedModelWhileProviderLocked(active ? {
     driverKind: active, enabled: false, isAvailable: true, models: [],
   } : null, thread?.model);
-  $('model-label').textContent = thread ? (retained?.name || 'Model not exposed') : 'Select a thread';
-  $('model-trigger').title = thread ? (providerNames[active] || 'Unknown CLI') + ' / attached session' : 'Inspect providers and models';
+  const selectedChange = modelChanges.get(thread?.id);
+  const configuredChoice = modelCatalogs.get(thread?.id)?.options?.find(entry => entry.model === thread?.model);
+  $('model-cli-label').textContent = active === 'claude' ? '' : providerNames[active] || 'CLI';
+  const modelFont = getComputedStyle($('model-label')).font;
+  const measure = document.createElement('canvas').getContext('2d');
+  if (measure) {
+    measure.font = modelFont;
+    const names = [retained?.name || 'Model unknown', ...(modelCatalogs.get(thread?.id)?.options || []).map(entry => entry.label || entry.model)];
+    const width = Math.ceil(Math.max(...names.map(name => measure.measureText(name).width)) + measure.measureText(active === 'claude' ? '' : providerNames[active] || 'CLI').width) + 82;
+    document.querySelector('.composer').style.setProperty('--model-picker-width', Math.max(180, width) + 'px');
+  }
+  $('model-label').textContent = selectedChange ? selectedChange.model + ' (requested)' : thread ? (configuredChoice?.label || retained?.name || 'Model unknown') : 'Select a thread';
+  $('model-trigger').setAttribute('aria-label', 'Provider and model');
+  $('model-trigger').title = thread ? (providerNames[active] || 'Unknown CLI') + ' / ' + ($('model-label').textContent) + ' / attached session' : 'Inspect providers and models';
   const query = $('model-search').value.trim().toLowerCase();
   const rail = $('provider-rail');
   const focusedProvider = rail.contains(document.activeElement) ? document.activeElement.dataset.provider : null;
@@ -368,6 +598,29 @@ function updatePicker(thread = threads.find(t => t.id === selected)) {
     : provider !== active ? 'Select a thread attached to this provider to inspect its model.'
     : retained ? 'Reported by the attached session. Switching is unavailable.' : 'This adapter does not expose a verified model. No model is assumed.';
   row.append(label, detail); results.append(row);
+  const catalog = modelCatalogs.get(thread?.id);
+  const entries = catalog?.options || [];
+  if (provider === active && entries.length) {
+    results.replaceChildren();
+    const matches = entries.filter(entry => [entry.model, entry.label, entry.description, providerNames[provider]].filter(Boolean).join(' ').toLowerCase().includes(query));
+    for (const entry of matches) {
+      const choice = document.createElement('button'); choice.type = 'button'; choice.className = 'model-option model-choice';
+      choice.disabled = switchingModel || !sendEnabled || !['idle','done'].includes(thread.status);
+      const name = document.createElement('strong'); name.textContent = entry.label || entry.model;
+      const description = document.createElement('small'); description.textContent = entry.description || entry.model;
+      choice.append(name, description); choice.onclick = () => selectModel(entry.model); results.append(choice);
+    }
+    if (!matches.length) { const empty = document.createElement('div'); empty.textContent = 'No matching models'; results.append(empty); }
+  }
+  const change = modelChanges.get(thread?.id);
+  if (change) {
+    $('picker-status').textContent = change.model + ': ' + change.state;
+    return;
+  }
+  if (catalog && provider === active) {
+    $('picker-status').textContent = (catalog.notice || 'Configured CLI model choices.') + (sendEnabled ? ' Select a model while the session is idle.' : ' Enable sending to change models.');
+    return;
+  }
   $('picker-status').textContent = thread
     ? 'Provider locked to this running session. ' + (thread.model_notice || 'Model switching is not supported by this adapter.')
     : 'Select an existing thread. Providers cannot be changed in this read-only preview.';
@@ -381,6 +634,7 @@ $('model-trigger').onclick = () => {
   inspectedProvider = null; $('model-search').value = ''; updatePicker();
   $('model-popup').hidden = false; $('model-trigger').setAttribute('aria-expanded', 'true');
   $('model-search').focus();
+  void loadModelCatalog();
 };
 $('model-search').addEventListener('input', () => {
   const query = $('model-search').value.trim().toLowerCase();
@@ -398,9 +652,14 @@ copySetting.append(copyCheckbox, document.createTextNode('Copy on select'));
 document.querySelector('.view-settings').append(copySetting);
 try { copyCheckbox.checked = localStorage.getItem('harken.copySelection') === 'true'; } catch {}
 copyCheckbox.onchange = () => { try { localStorage.setItem('harken.copySelection', String(copyCheckbox.checked)); } catch {} };
-const copyStatus = document.createElement('span'); copyStatus.id = 'copy-status'; copyStatus.setAttribute('role', 'status'); copySetting.after(copyStatus);
+const copyStatus = document.createElement('div'); copyStatus.id = 'copy-status'; copyStatus.setAttribute('role', 'status'); copyStatus.setAttribute('aria-live', 'polite'); copyStatus.hidden = true; document.body.append(copyStatus);
 let copyStatusTimer;
-function showCopyStatus(text) { copyStatus.textContent = text; clearTimeout(copyStatusTimer); copyStatusTimer = setTimeout(() => { copyStatus.textContent = ''; }, 2500); }
+function showCopyStatus(text) {
+  copyStatus.textContent = text === 'Copied' ? 'Copied to clipboard' : text;
+  copyStatus.hidden = false;
+  clearTimeout(copyStatusTimer);
+  copyStatusTimer = setTimeout(() => { copyStatus.hidden = true; copyStatus.textContent = ''; }, 3000);
+}
 async function copySelectedConversation() {
   if (!copyCheckbox.checked) return;
   const selection = window.getSelection();
@@ -440,6 +699,7 @@ function applyFont() {
   $('font-size').value = size;
   document.documentElement.style.setProperty('--conversation-size', size + 'px');
   document.documentElement.style.setProperty('--conversation-font', fontFamilies[family]);
+  sizeDraft();
   try { localStorage.setItem('harken.font', JSON.stringify({size, family})); } catch {}
 }
 try {
@@ -455,10 +715,98 @@ try { sendShortcut.value = localStorage.getItem('harken.sendShortcut') === 'mod-
 sendShortcut.addEventListener('change', () => {
   try { localStorage.setItem('harken.sendShortcut', sendShortcut.value); } catch {}
 });
+const threadSwitcher = $('thread-switcher');
+const threadSearch = $('thread-switcher-search');
+let threadSnapshot = [], threadMatches = [], threadCursor = 0, threadReturnFocus = null;
+$('thread-switcher-trigger').innerHTML = controlIcon('search');
+function openThreadSwitcher() {
+  if (threadSwitcher.open || document.querySelector('dialog[open]') || !clearPanel.hidden) return;
+  threadReturnFocus = document.activeElement;
+  closePicker();
+  // Snapshot the rendered, grouped and filtered sidebar, never the API array order.
+  threadSnapshot = [...$('projects').querySelectorAll('button.thread')].flatMap(button => {
+    const thread = threads.find(item => item.id === button.dataset.threadId);
+    return thread ? [{...thread, number: button.dataset.threadNumber}] : [];
+  });
+  threadSearch.value = ''; threadCursor = 0;
+  renderThreadMatches();
+  threadSwitcher.showModal();
+  $('thread-switcher-trigger').setAttribute('aria-expanded', 'true');
+  threadSearch.focus();
+}
+function highlightThreadMatch() {
+  const options = [...$('thread-switcher-results').children];
+  options.forEach((option, index) => option.setAttribute('aria-selected', String(index === threadCursor)));
+  const active = options[threadCursor];
+  if (active) { threadSearch.setAttribute('aria-activedescendant', active.id); active.scrollIntoView({block:'nearest'}); }
+  else threadSearch.removeAttribute('aria-activedescendant');
+}
+function chooseThreadMatch(index) {
+  const candidate = threadMatches[index];
+  if (!candidate) return;
+  // Polls may replace buttons or remove identities. Never reinterpret a frozen number.
+  const live = threads.find(thread => thread.id === candidate.id);
+  const button = [...$('projects').querySelectorAll('button.thread')].find(item => item.dataset.threadId === candidate.id);
+  if (!live || !button) {
+    $('thread-switcher-status').textContent = 'Thread no longer available. Close and reopen to refresh the list.';
+    return;
+  }
+  threadSwitcher.close();
+  button.click();
+}
+function renderThreadMatches() {
+  const query = threadSearch.value.trim().toLowerCase();
+  const numeric = /^[0-9]+$/.test(query);
+  threadMatches = threadSnapshot.filter(thread => numeric
+    ? Number(query) === Number(thread.number)
+    : (thread.title + ' ' + thread.project + ' ' + thread.server).toLowerCase().includes(query));
+  threadCursor = 0;
+  const results = $('thread-switcher-results'); results.replaceChildren();
+  threadMatches.forEach((thread, index) => {
+    const option = document.createElement('div'); option.id = 'thread-match-' + index;
+    option.setAttribute('role', 'option'); option.dataset.threadId = thread.id;
+    const number = document.createElement('span'); number.className = 'thread-number'; number.textContent = thread.number;
+    const info = document.createElement('div');
+    const title = document.createElement('div'); title.textContent = thread.title;
+    const detail = document.createElement('small'); detail.textContent = thread.project + ' / ' + thread.server + ' / ' + thread.cli + ' / ' + thread.status;
+    info.append(title, detail); option.append(number, info);
+    option.onclick = () => chooseThreadMatch(index); results.append(option);
+  });
+  $('thread-switcher-status').textContent = threadMatches.length ? threadMatches.length + ' matching threads' : 'No matching threads.';
+  highlightThreadMatch();
+}
+$('thread-switcher-trigger').onclick = openThreadSwitcher;
+$('thread-switcher-close').onclick = () => threadSwitcher.close();
+threadSearch.addEventListener('input', renderThreadMatches);
+threadSwitcher.addEventListener('close', () => {
+  $('thread-switcher-trigger').setAttribute('aria-expanded', 'false');
+  if (threadReturnFocus?.isConnected) threadReturnFocus.focus();
+});
+threadSwitcher.addEventListener('click', event => {
+  if (event.target !== threadSwitcher) return;
+  const rect = threadSwitcher.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) threadSwitcher.close();
+});
+// Capture before other Escape handlers: canceling the picker must not stop hands-free.
+window.addEventListener('keydown', event => {
+  if (!threadSwitcher.open) return;
+  event.stopImmediatePropagation();
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Escape') { event.preventDefault(); threadSwitcher.close(); }
+  else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+    event.preventDefault();
+    if (threadMatches.length) threadCursor = (threadCursor + (event.key === 'ArrowDown' ? 1 : -1) + threadMatches.length) % threadMatches.length;
+    highlightThreadMatch();
+  } else if (event.key === 'Enter') { event.preventDefault(); if (!event.repeat) chooseThreadMatch(threadCursor); }
+}, true);
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const modPressed = event => isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 document.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return;
+  if (modPressed(event) && !event.altKey && event.key.toLowerCase() === 'k' && (event.shiftKey || desktop)) {
+    if (document.querySelector('dialog[open]') || !clearPanel.hidden) return;
+    event.preventDefault(); if (!event.repeat) openThreadSwitcher(); return;
+  }
   if (modPressed(event) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'm') {
     event.preventDefault(); if (!event.repeat) $('model-trigger').click(); return;
   }
@@ -477,7 +825,8 @@ document.addEventListener('keydown', event => {
     else $('model-search').focus();
     return;
   }
-  if (desktop && modPressed(event) && !event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key) && $('model-popup').hidden) {
+  const numberedThreadShortcut = (modPressed(event) && !event.altKey) || (event.altKey && !event.ctrlKey && !event.metaKey);
+  if (numberedThreadShortcut && !event.shiftKey && /^[1-9]$/.test(event.key) && $('model-popup').hidden && !settingsDialog.open && !receiptDialog.open) {
     const target = $('projects').querySelectorAll('button.thread')[Number(event.key) - 1];
     if (target) { event.preventDefault(); if (!event.repeat) target.click(); }
     return;
@@ -513,6 +862,31 @@ document.addEventListener('keydown', event => {
   }
 });
 const sidebar = document.querySelector('aside');
+sidebar.id = 'thread-sidebar';
+const mobileSidebar = matchMedia('(max-width: 650px)');
+const sidebarToggle = document.createElement('button');
+sidebarToggle.id = 'sidebar-toggle'; sidebarToggle.type = 'button'; sidebarToggle.textContent = 'Threads';
+sidebarToggle.setAttribute('aria-controls', sidebar.id);
+const sidebarClose = document.createElement('button');
+sidebarClose.id = 'sidebar-close'; sidebarClose.type = 'button'; sidebarClose.textContent = 'Close threads';
+sidebar.querySelector('header').append(sidebarClose);
+const sidebarBackdrop = document.createElement('button');
+sidebarBackdrop.id = 'sidebar-backdrop'; sidebarBackdrop.type = 'button'; sidebarBackdrop.setAttribute('aria-label', 'Close threads');
+document.body.append(sidebarBackdrop);
+document.querySelector('.top').prepend(sidebarToggle);
+function setMobileSidebar(open, restoreFocus = false) {
+  document.body.classList.toggle('sidebar-open', open && mobileSidebar.matches);
+  sidebarToggle.setAttribute('aria-expanded', String(open && mobileSidebar.matches));
+  sidebar.inert = mobileSidebar.matches && !open;
+  document.querySelector('main').inert = mobileSidebar.matches && open;
+  if (open && mobileSidebar.matches) sidebarClose.focus();
+  else if (restoreFocus) sidebarToggle.focus();
+}
+sidebarToggle.onclick = () => setMobileSidebar(true);
+sidebarClose.onclick = sidebarBackdrop.onclick = () => setMobileSidebar(false, true);
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && document.body.classList.contains('sidebar-open')) setMobileSidebar(false, true); });
+mobileSidebar.addEventListener('change', () => setMobileSidebar(false));
+setMobileSidebar(false);
 const resizeHandle = document.createElement('div');
 resizeHandle.id = 'sidebar-resize'; resizeHandle.tabIndex = 0;
 resizeHandle.setAttribute('role', 'separator'); resizeHandle.setAttribute('aria-orientation', 'vertical');
@@ -543,14 +917,124 @@ resizeHandle.addEventListener('keydown', event => {
   event.preventDefault(); setSidebarWidth(event.key === 'Home' ? 260 : sidebar.getBoundingClientRect().width + (event.key === 'ArrowRight' ? 10 : -10));
 });
 window.addEventListener('resize', () => setSidebarWidth(preferredSidebarWidth, false));
+// Order is local to a connected endpoint; retain absent IDs for returning sessions.
+let orderScope = null, threadOrder = [], orderInteraction = null;
+function orderedThreads() {
+  const currentScope = scope();
+  if (currentScope !== orderScope) {
+    orderScope = currentScope;
+    try {
+      const value = JSON.parse(localStorage.getItem('harken.threadOrder.' + currentScope));
+      threadOrder = Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string'))] : [];
+    } catch { threadOrder = []; }
+  }
+  const known = new Set(threadOrder);
+  for (const thread of threads) if (!known.has(thread.id)) { threadOrder.push(thread.id); known.add(thread.id); }
+  try { localStorage.setItem('harken.threadOrder.' + currentScope, JSON.stringify(threadOrder)); } catch {}
+  const live = new Map(threads.map(thread => [thread.id, thread]));
+  return threadOrder.flatMap(id => live.has(id) ? [live.get(id)] : []);
+}
+function visibleThreadIds() {
+  const query = $('search').value.toLowerCase();
+  return orderedThreads().filter(t => (cliFilter === 'all' || t.cli === cliFilter) && (t.project + t.title).toLowerCase().includes(query)).map(t => t.id);
+}
+function finishOrderInteraction(restoreFocus = true) {
+  const interaction = orderInteraction;
+  orderInteraction = null;
+  interaction?.popup?.remove();
+  navigation();
+  if (restoreFocus && interaction) {
+    const row = [...$('projects').children].find(row => row.dataset.threadId === interaction.id);
+    row?.querySelector('.thread-actions')?.focus();
+  }
+}
+function moveThread(interaction, target) {
+  const visible = visibleThreadIds();
+  // Never reinterpret positions after a filter, connection, selection or identity change.
+  if (scope() !== interaction.scope || selected !== interaction.selected ||
+      JSON.stringify(visible) !== JSON.stringify(interaction.ids) || !visible.includes(target)) return false;
+  const from = visible.indexOf(interaction.id), to = visible.indexOf(target);
+  if (from < 0 || from === to) return false;
+  visible.splice(to, 0, visible.splice(from, 1)[0]);
+  const slots = new Set(visible); let index = 0;
+  threadOrder = threadOrder.map(id => slots.has(id) ? visible[index++] : id);
+  try { localStorage.setItem('harken.threadOrder.' + scope(), JSON.stringify(threadOrder)); } catch {}
+  return true;
+}
+function threadOrderControls(row, thread) {
+  const handle = document.createElement('button'); handle.type = 'button'; handle.className = 'thread-drag';
+  handle.innerHTML = '<svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1"/><circle cx="8" cy="4" r="1"/><circle cx="4" cy="9" r="1"/><circle cx="8" cy="9" r="1"/><circle cx="4" cy="14" r="1"/><circle cx="8" cy="14" r="1"/></svg>'; handle.title = 'Drag to reorder'; handle.setAttribute('aria-label', 'Drag to reorder ' + thread.title);
+  const menu = document.createElement('button'); menu.type = 'button'; menu.className = 'thread-actions';
+  menu.textContent = '...'; menu.setAttribute('aria-label', 'Reorder ' + thread.title); menu.setAttribute('aria-haspopup', 'menu'); menu.setAttribute('aria-expanded', 'false');
+  const snapshot = () => ({id:thread.id, ids:visibleThreadIds(), scope:scope(), selected});
+  menu.onclick = () => {
+    if (orderInteraction) { finishOrderInteraction(); return; }
+    const interaction = snapshot(); orderInteraction = interaction;
+    const popup = document.createElement('div'); popup.className = 'thread-order-menu'; popup.setAttribute('role', 'menu');
+    interaction.popup = popup; menu.setAttribute('aria-expanded', 'true');
+    for (const [label, delta] of [['Move up', -1], ['Move down', 1]]) {
+      const action = document.createElement('button'); action.type = 'button'; action.textContent = label; action.setAttribute('role', 'menuitem');
+      const target = interaction.ids[interaction.ids.indexOf(thread.id) + delta]; action.disabled = !target;
+      action.onclick = () => { moveThread(interaction, target); finishOrderInteraction(); };
+      popup.append(action);
+    }
+    document.body.append(popup);
+    const rect = menu.getBoundingClientRect();
+    popup.style.left = Math.max(8, Math.min(innerWidth - 148, rect.right - 140)) + 'px';
+    popup.style.top = Math.max(8, Math.min(innerHeight - 100, rect.bottom)) + 'px';
+    popup.querySelector('button:not(:disabled)')?.focus();
+  };
+  handle.onpointerdown = event => {
+    if (event.button !== 0 || orderInteraction) return;
+    orderInteraction = {...snapshot(), pointer:event.pointerId, x:event.clientX, y:event.clientY, dragging:false};
+    handle.setPointerCapture(event.pointerId); event.preventDefault();
+  };
+  handle.onpointermove = event => {
+    const interaction = orderInteraction;
+    if (interaction?.pointer !== event.pointerId) return;
+    if (Math.hypot(event.clientX - interaction.x, event.clientY - interaction.y) < 6 && !interaction.dragging) return;
+    interaction.dragging = true;
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('.thread-row');
+    interaction.target = target?.dataset.threadId;
+    for (const item of $('projects').children) item.classList.toggle('order-target', item === target);
+    const nav = $('projects'), rect = nav.getBoundingClientRect();
+    if (event.clientY < rect.top + 24) nav.scrollTop -= 12;
+    if (event.clientY > rect.bottom - 24) nav.scrollTop += 12;
+  };
+  handle.onpointerup = event => {
+    const interaction = orderInteraction;
+    if (interaction?.pointer !== event.pointerId) return;
+    if (interaction.dragging) moveThread(interaction, interaction.target);
+    finishOrderInteraction(false);
+  };
+  handle.onpointercancel = handle.onlostpointercapture = event => {
+    if (orderInteraction?.pointer === event.pointerId) finishOrderInteraction(false);
+  };
+  row.append(handle); row.append(menu);
+}
+document.addEventListener('keydown', event => {
+  if (!orderInteraction) return;
+  if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); finishOrderInteraction(); }
+  else if (event.key === 'Tab' && orderInteraction.popup) finishOrderInteraction();
+  else if (['ArrowDown', 'ArrowUp'].includes(event.key) && orderInteraction.popup) {
+    event.preventDefault();
+    const actions = [...orderInteraction.popup.querySelectorAll('button:not(:disabled)')];
+    actions[(actions.indexOf(document.activeElement) + 1) % actions.length]?.focus();
+  }
+}, true);
+document.addEventListener('pointerdown', event => {
+  if (orderInteraction?.popup && !orderInteraction.popup.contains(event.target) && !event.target.closest('.thread-actions')) finishOrderInteraction(false);
+});
 function navigation() {
+  if (orderInteraction && scope() === orderInteraction.scope) return;
+  if (orderInteraction) { orderInteraction.popup?.remove(); orderInteraction = null; }
   const nav = $('projects'); nav.replaceChildren();
   const query = $('search').value.toLowerCase();
   const groups = new Map();
-  for (const thread of threads) {
+  for (const thread of orderedThreads()) {
     if (cliFilter !== 'all' && thread.cli !== cliFilter) continue;
     if (!(thread.project + thread.title).toLowerCase().includes(query)) continue;
-    const key = thread.server + ':' + thread.project;
+    const key = thread.id; // Flat view: preserve discovery order, one row per thread.
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(thread);
   }
@@ -559,6 +1043,7 @@ function navigation() {
     ? 'Codex adapter not implemented yet. No Codex sessions are exposed.'
     : groups.size ? '' : 'No matching threads.';
   updatePicker();
+  let threadNumber = 0;
   for (const items of groups.values()) {
     const heading = document.createElement('div'); heading.className = 'group';
     const projectName = items[0].project.split('/').filter(Boolean).pop() || items[0].project;
@@ -570,21 +1055,33 @@ function navigation() {
     badge.style.setProperty('--project-color', colors[(hash >>> 0) % colors.length]);
     const name = document.createElement('span'); name.className = 'project-name'; name.textContent = projectName;
     heading.append(badge, name);
-    heading.title = items[0].server + ' / ' + items[0].project; nav.append(heading);
+    heading.title = items[0].server + ' / ' + items[0].project;
     for (const thread of items) {
       const button = document.createElement('button'); button.className = 'thread' + (selected === thread.id ? ' active' : '');
       button.setAttribute('aria-pressed', String(selected === thread.id));
-      const label = document.createElement('div'); label.className = 'thread-title'; label.textContent = thread.title;
+      const label = document.createElement('div'); label.className = 'thread-title';
+      const projectLabel = document.createElement('span'); projectLabel.className = 'thread-project'; projectLabel.textContent = projectName;
+      const threadLabel = document.createElement('span'); threadLabel.textContent = thread.title;
+      label.append(projectLabel, document.createTextNode(' '), threadLabel);
       const state = document.createElement('small'); state.className = 'thread-state'; state.textContent = thread.status;
       const knownStatus = ['idle', 'done', 'working', 'running', 'blocked'].includes(thread.status) ? thread.status : 'unknown';
       state.dataset.status = knownStatus;
-      button.title = thread.title + ' / ' + thread.status + ' / ' + thread.server;
-      button.append(label, state); button.onclick = () => {
+      threadNumber++;
+      const number = document.createElement('span'); number.className = 'thread-number'; number.textContent = String(threadNumber);
+      number.setAttribute('aria-hidden', 'true');
+      button.dataset.threadNumber = String(threadNumber);
+      button.dataset.threadId = thread.id;
+      button.title = threadNumber + '. ' + thread.title + ' / ' + thread.status + ' / ' + thread.server + (threadNumber <= 9 ? ' / Ctrl+' + threadNumber + ' (Alt fallback)' : '');
+      badge.title = projectName + ' / ' + thread.server;
+      button.append(number, badge, label, state); button.onclick = () => {
+        setMobileSidebar(false, mobileSidebar.matches);
         stopHandsfree(); stopSpeech(false); cancelClear(); selected = thread.id; followConversation = true; restoreDraft(); inspectedProvider = null; closePicker();
         try { localStorage.setItem('harken.selectedThread', selected); } catch {}
         previous = ''; $('messages').replaceChildren(); navigation(); refresh();
       };
-      nav.append(button);
+      const row = document.createElement('div'); row.className = 'thread-row'; row.dataset.threadId = thread.id;
+      row.append(button); threadOrderControls(row, thread);
+      nav.append(row);
     }
   }
 }
@@ -597,6 +1094,7 @@ async function refresh() {
     threads = listing.threads.map(t => ({...t, model: previousThreads.get(t.id)?.model || t.model, model_notice: previousThreads.get(t.id)?.model_notice || t.model_notice}));
     sendEnabled = listing.send_enabled === true;
     queueEnabled = listing.queue_enabled === true;
+    attachmentsEnabled = listing.attachments_enabled === true;
     composer();
     navigation();
     const id = selected;
@@ -621,6 +1119,11 @@ async function refresh() {
           if (record.state === 'observed' && local?.request_id === record.request_id && local?.text !== undefined && (drafts.get(id) ?? saved('draft', id, '')) === local.text) {
             drafts.set(id, ''); save('draft', id, ''); $('prompt').value = '';
           }
+        } else if (local && ['unknown', 'submitted'].includes(local.state) && (!local.startedAt || Date.now() - local.startedAt >= 30000)) {
+          // A pre-dispatch failure may never create a journal row. Do not let
+          // stale browser-only intent block a fresh/cleared session forever.
+          const discarded = {...local, state:'discarded', detail:'Local delivery notification expired; server has no pending request. Not resent.'};
+          submissions.set(id, discarded); save('submission', id, discarded);
         }
         statusReady.add(id);
         if (queueEnabled) {
@@ -636,7 +1139,7 @@ async function refresh() {
             save('enqueueUnknown', id, null);
             if ($('prompt').value === uncertain.text) { drafts.set(id, ''); save('draft', id, ''); $('prompt').value = ''; }
           }
-          // POST ticks maintain client presence; the companion also drains all resumed queues. GET never dispatches.
+          // POST ticks maintain client presence; the Harken server also drains all resumed queues. GET never dispatches.
           if (!sending && !queueBusy && !queues.get(id)?.paused && !saved('queueDisconnected', id) && !saved('enqueueUnknown', id) && submissions.get(id)?.state !== 'unknown') await queueAction('tick');
         }
         composer();
@@ -657,7 +1160,7 @@ async function refresh() {
         ? 'Last response model reported by the session transcript; the next response may use a different model. Switching is unavailable.'
         : 'No model is recorded in the recent active transcript branch yet.';
       updatePicker(thread);
-      $('notice').textContent = data.notice + (data.bounded ? ' Showing a bounded recent window.' : '');
+      $('notice').textContent = '';
       observeReadback(id, thread.status, data.messages);
       const signature = JSON.stringify(data.messages);
       if (signature !== previous) {
@@ -699,14 +1202,14 @@ async function refresh() {
     statusReady.clear(); composer();
     if (desktop && !desktopConnected) return;
     const failure = String(error.message || error);
-    if (desktop && (failure.includes('Companion rejected the token.') || failure.startsWith('SSH exited.'))) {
+    if (desktop && (failure.includes('Harken server rejected the token.') || failure.startsWith('SSH exited.'))) {
       desktopConnected = false;
       $('connection').textContent = 'Reconnect required';
-      $('notice').textContent = failure + ' Enter the companion token and connect again.';
+      $('notice').textContent = failure + ' Enter the Harken server token and connect again.';
       return;
     }
     $('connection').textContent = desktop || token ? 'Disconnected / retrying' : 'Access URL required';
-    $('notice').textContent = desktop ? String(error.message || error) : token ? error.message : 'Open the private URL printed by the companion to connect.';
+    $('notice').textContent = desktop ? String(error.message || error) : token ? error.message : 'Open the private URL printed by the Harken server to connect.';
   } finally { busy = false; }
 }
 const widthSetting = $('conversation-width');
@@ -719,15 +1222,16 @@ widthSetting.addEventListener('change', () => {
   applyWidth();
   try { localStorage.setItem('harken.conversationWidth', widthSetting.value); } catch {}
 });
-for (const button of document.querySelectorAll('[data-cli]')) button.onclick = () => {
-  cliFilter = button.dataset.cli;
-  for (const item of document.querySelectorAll('[data-cli]')) item.setAttribute('aria-pressed', String(item === button));
+$('cli-filter').addEventListener('change', () => {
+  cliFilter = $('cli-filter').value;
   navigation();
-};
+});
 $('search').addEventListener('input', navigation);
 window.addEventListener('focus', refresh);
 function clearConnectionView() {
   stopHandsfree(); stopSpeech(false); dictProviders = []; $('dict-provider').replaceChildren();
+  for (const shot of screenshotDrafts.values()) URL.revokeObjectURL(shot.url);
+  screenshotDrafts.clear(); attachmentsEnabled = false;
   threads = []; selected = null; previous = ''; sendEnabled = false; statusReady.clear(); submissions.clear(); drafts.clear(); $('prompt').value = ''; composer();
   navigation(); $('messages').replaceChildren();
   $('title').textContent = 'Select a thread'; $('project').textContent = 'WORKSPACE';
@@ -739,12 +1243,14 @@ if (desktop) {
     event.preventDefault();
     desktopConnected = false; connectionGeneration++; clearConnectionView();
     $('connect-button').disabled = true; $('disconnect-button').disabled = true;
-    $('connection').textContent = 'Verifying SSH and companion...';
-    const secret = $('companion-token').value;
-    $('companion-token').value = '';
+    $('connection').textContent = 'Verifying SSH and Harken server...';
+    const secret = $('server-token').value;
+    $('server-token').value = '';
     try {
-      await invoke('connect', {target: $('ssh-target').value.trim(), token: secret});
-      desktopConnected = true; $('notice').textContent = 'Connected to existing companion.';
+      const target = $('ssh-target').value.trim();
+      await invoke('connect', {target, token: secret});
+      connectedTarget = target;
+      desktopConnected = true; $('notice').textContent = 'Connected to existing Harken server.';
       void loadDictationProviders();
     } catch (error) {
       $('connection').textContent = 'Not connected'; $('notice').textContent = String(error.message || error);
@@ -762,20 +1268,24 @@ if (desktop) {
 const dictationPanel = document.createElement('details');
 dictationPanel.id = 'dictation';
 dictationPanel.innerHTML = `<summary>Voice settings and results</summary><div class="dictation-controls"><select id="dict-provider" aria-label="Dictation provider"></select><button id="dict-delete" type="button">Delete audio/results</button></div><label>Vocabulary hints (one term or phrase per line; 80 words / 1000 bytes)<textarea id="dict-vocab" maxlength="1000" rows="2"></textarea></label><label><input id="dict-context" type="checkbox"> Include vocabulary hints for single transcription</label><p id="dict-consent-label"></p><p id="dict-privacy"></p><div class="dictation-controls"><button id="dict-transcribe" type="button">Transcribe (1 paid call)</button><button id="dict-compare" type="button">Compare hints off/on (2 paid calls)</button></div><p id="dict-status" role="status">Dictate with Ctrl/Cmd+Shift+D. Stop transcribes into your draft; never auto-Send.</p><div id="dict-results"></div><small>No automatic sending, session context, correction rewriting, or learning. Adaptive vocabulary is future work. Hands-free sending is a separate explicit opt-in below.</small>`;
-$('prompt').closest('.composer').before(dictationPanel);
+$('voice-settings').append(dictationPanel);
+function openVoiceSettings() {
+  dictationPanel.open = true;
+  openSettings();
+}
 const dictMic = document.createElement('button');
 dictMic.id = 'dict-record'; dictMic.type = 'button';
 $('send-button').before(dictMic);
 const dictNotice = document.createElement('div');
 dictNotice.id = 'dict-notice';
-const dictStatus = dictationPanel.querySelector('#dict-status');
-dictNotice.append(dictStatus);
+// Keep detailed status with the Voice controls in Settings.
+// The composer uses voice-feedback for action feedback.
 dictMic.before(dictNotice);
 const dictMicGlyph = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>';
 const recordingProgress = document.createElement('div');
 recordingProgress.id = 'recording-progress'; recordingProgress.hidden = true;
 recordingProgress.setAttribute('role', 'status');
-const recordingClock = document.createElement('span'); recordingClock.textContent = 'Recording 0:00';
+const recordingClock = document.createElement('span'); recordingClock.textContent = '0:00';
 const recordingMeter = document.createElement('meter'); recordingMeter.min = 0; recordingMeter.max = 1;
 recordingMeter.setAttribute('aria-label', 'Microphone input level');
 recordingMeter.hidden = true;
@@ -789,8 +1299,33 @@ function stopInputMeter() {
   if (audioContext) audioContext.close().catch(() => {});
   audioContext = null; audioAnalyser = null; audioSamples = null;
   recordingProgress.hidden = true;
+  document.querySelector('.composer').classList.remove('is-recording');
+  sizeDraft();
 }
 let dictTarget = null, dictAbort = null;
+const captureReview = document.createElement('section'); captureReview.id = 'capture-review';
+const captureTitle = document.createElement('h4'); captureTitle.textContent = 'Last recording / capture diagnostics';
+const captureAudio = document.createElement('audio'); captureAudio.controls = true; captureAudio.preload = 'metadata';
+captureAudio.setAttribute('aria-label', 'Play last microphone recording');
+const captureDetails = document.createElement('pre'); captureDetails.textContent = 'No recording yet. Audio stays in this tab; playback makes no transcription request.';
+captureReview.append(captureTitle, captureAudio, captureDetails); dictationPanel.append(captureReview);
+let captureUrl = null, captureMetadata = null;
+function clearCaptureReview() {
+  captureAudio.pause(); captureAudio.removeAttribute('src'); captureAudio.load();
+  if (captureUrl) URL.revokeObjectURL(captureUrl);
+  captureUrl = null; captureMetadata = null;
+  captureDetails.textContent = 'No retained recording. Playback makes no transcription request.';
+}
+function updateCaptureReview(clip, duration) {
+  if (captureUrl) URL.revokeObjectURL(captureUrl);
+  captureUrl = URL.createObjectURL(clip); captureAudio.src = captureUrl;
+  captureDetails.textContent = JSON.stringify({...captureMetadata, format:clip.type, bytes:clip.size, duration_seconds:Math.round(duration * 10) / 10}, null, 2);
+}
+captureAudio.addEventListener('play', () => {
+  // Playback must never be transcribed by an active hands-free microphone.
+  if (handsfree) stopHandsfree(); else { dictDeleted++; dictStop(); }
+  stopSpeech(false);
+});
 let dictClip = null, dictRecorder = null, dictStream = null, dictPending = false, dictTimer = null, dictStarting = false, dictDeleted = 0;
 let dictProviders = [];
 function dictProvider() { return dictProviders.find(p => p.id === $('dict-provider').value); }
@@ -799,8 +1334,8 @@ function dictState() {
   const hasCost = dictProvider()?.has_cost !== false;
   $('dict-transcribe').textContent = hasCost ? 'Transcribe (1 paid call)' : 'Transcribe (1 local run)';
   $('dict-compare').textContent = hasCost ? 'Compare hints off/on (2 paid calls)' : 'Compare hints off/on (2 local runs)';
-  $('dict-consent-label').textContent = local ? 'For this tab, allow recordings and optional vocabulary to the companion host / VDI for local processing. Stop transcribes once and appends to the original draft, never Send.' : 'For this selected cloud provider, allow audio and optional vocabulary upload. Stop (including the 60-second limit) makes one billed transcription call and appends to the original draft, never Send.';
-  $('dict-privacy').textContent = local ? 'Local CPU processing: no service charge, no cloud audio upload. Audio travels to the companion host / VDI through your localhost connection.' : 'Cloud processing: provider pricing and retention policies apply. Stop or the 60-second limit makes one billed request after consent.';
+  $('dict-consent-label').textContent = local ? 'For this tab, allow recordings and optional vocabulary to the Harken server host / VDI for local processing. Stop transcribes once and appends to the original draft, never Send.' : 'For this selected cloud provider, allow audio and optional vocabulary upload. Stop (including the 60-second limit) makes one billed transcription call and appends to the original draft, never Send.';
+  $('dict-privacy').textContent = local ? 'Local CPU processing: no service charge, no cloud audio upload. Audio travels to the Harken server host / VDI through your localhost connection.' : 'Cloud processing: provider pricing and retention policies apply. Stop or the 60-second limit makes one billed request after consent.';
   $('dict-record').disabled = dictPending || dictStarting;
   const recording = Boolean(dictRecorder);
   const label = dictStarting ? 'Starting microphone' : dictPending ? 'Transcribing' : recording ? 'Stop recording and transcribe' : 'Start dictation';
@@ -822,14 +1357,14 @@ function dictStop() {
 $('dict-provider').onchange = () => { if (handsfree) stopHandsfree(); dictState(); };
 $('dict-delete').onclick = () => {
   if (handsfree) stopHandsfree();
-  dictDeleted++; dictAbort?.abort(); dictStop(); dictClip = null; $('dict-results').replaceChildren();
+  dictDeleted++; dictAbort?.abort(); dictStop(); dictClip = null; clearCaptureReview(); $('dict-results').replaceChildren();
   $('dict-status').textContent = 'Audio and results deleted from this tab.'; dictState();
 };
 $('dict-record').onclick = async () => {
   if (dictPending || dictStarting) return;
   if (dictRecorder) { dictStop(); return; }
   if (!dictProvider()?.configured) {
-    dictationPanel.open = true;
+    openVoiceSettings();
     $('dict-status').textContent = 'Choose a configured dictation provider first.';
     $('dict-provider').focus(); return;
   }
@@ -841,7 +1376,10 @@ $('dict-record').onclick = async () => {
   dictStarting = true; dictState();
   const revision = dictDeleted;
   try {
+    captureAudio.pause();
     dictStream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const settings = dictStream.getAudioTracks?.()[0]?.getSettings?.() || {};
+    captureMetadata = {sample_rate:settings.sampleRate ?? 'not reported', channels:settings.channelCount ?? 'not reported', echo_cancellation:settings.echoCancellation ?? 'not reported', noise_suppression:settings.noiseSuppression ?? 'not reported', auto_gain_control:settings.autoGainControl ?? 'not reported'};
     if (revision !== dictDeleted) { dictStream.getTracks().forEach(t => t.stop()); return; }
     const mime = ['audio/webm', 'audio/mp4', 'audio/ogg'].find(m => MediaRecorder.isTypeSupported(m));
     if (!mime) throw new Error('No supported audio recording format');
@@ -862,12 +1400,13 @@ $('dict-record').onclick = async () => {
       dictClip = !oversized && size ? new Blob(chunks, {type:mime}) : null;
       $('dict-status').textContent = dictClip ? 'Clip ready in memory. Choose provider and explicitly transcribe; you can reuse this clip.' : 'Recording empty or over 10 MiB; record again.';
       dictState();
-      if (dictClip) void dictTranscribe(false, true);
+      if (dictClip) { updateCaptureReview(dictClip, (Date.now() - started) / 1000); void dictTranscribe(false, true); }
     };
     recorder.onerror = () => { dictDeleted++; dictStop(); dictClip = null; $('dict-status').textContent = 'Recording failed. Record again.'; };
     recorder.start(250);
-    recordingClock.textContent = 'Recording 0:00'; recordingMeter.value = 0;
+    recordingClock.textContent = '0:00'; recordingMeter.value = 0;
     recordingProgress.hidden = false;
+    document.querySelector('.composer').classList.add('is-recording');
     try {
       const Context = window.AudioContext || window.webkitAudioContext;
       if (Context) {
@@ -882,7 +1421,7 @@ $('dict-record').onclick = async () => {
     $('dict-status').textContent = 'Microphone recording / 0s';
     dictTimer = setInterval(() => {
       const seconds = Math.floor((Date.now() - started) / 1000);
-      recordingClock.textContent = 'Recording ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+      recordingClock.textContent = '' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
       if (audioAnalyser && audioSamples) {
         audioAnalyser.getByteTimeDomainData(audioSamples);
         const rms = Math.sqrt(audioSamples.reduce((sum, sample) => sum + ((sample - 128) / 128) ** 2, 0) / audioSamples.length);
@@ -896,7 +1435,7 @@ $('dict-record').onclick = async () => {
           else if (rms < threshold * 0.7) vadNoise = vadNoise * 0.98 + rms * 0.02;
           const heard = vadVoice >= 100;
           voiceState(speech ? 'Hearing speech' : heard ? 'Waiting for pause / ' + Math.min(1.2, (now - vadLast) / 1000).toFixed(1) + 's' : 'Listening / no speech detected yet');
-          recordingClock.textContent += speech ? ' / Hearing speech' : heard ? ' / Waiting for pause' : ' / Listening';
+          recordingProgress.title = speech ? 'Hearing speech' : heard ? 'Waiting for pause' : 'Listening';
           if (heard && now - vadLast >= 1200) dictStop();
           if (selected !== voiceThread) stopHandsfree();
         }
@@ -978,10 +1517,10 @@ async function dictTranscribe(compare, autoAppend = false) {
         if (result.text.trim().toLowerCase().replace(/[.,!?;:]+$/g, '') === 'send it') voiceResult('Heard "send it" in ordinary dictation mode: NOT sent. Enable Start hands-free to use voice commands.');
         $('prompt').value += ($('prompt').value ? '\n' : '') + result.text;
         $('prompt').dispatchEvent(new Event('input', {bubbles:true}));
-      } else if (autoAppend) dictationPanel.open = true;
+      } else if (autoAppend) openVoiceSettings();
     }
     $('dict-status').textContent = autoAppend && selected === target ? 'Transcript added to draft. Not sent.' : 'Results ready for review. Nothing sent.';
-  } catch (error) { if (revision === dictDeleted) { if (loopCapture) stopHandsfree(); $('dict-status').textContent = String(error.message || 'Transcription failed; no retry.'); dictationPanel.open = true; } }
+  } catch (error) { if (revision === dictDeleted) { if (loopCapture) stopHandsfree(); $('dict-status').textContent = String(error.message || 'Transcription failed; no retry.'); openVoiceSettings(); } }
   finally { clearInterval(progressTimer); clearTimeout(timeout); dictAbort = null; dictPending = false; dictState(); if (loopCapture) setTimeout(() => resumeHandsfree(loopEpoch), 0); }
 }
 $('dict-transcribe').onclick = () => dictTranscribe(false);
@@ -999,7 +1538,7 @@ function loadDictationProviders() {
     }
     const configured = data.providers.find(p => p.configured && p.local) || data.providers.find(p => p.configured);
     $('dict-provider').value = configured?.id || ''; dictState();
-  }).catch(() => { $('dict-status').textContent = 'Dictation provider configuration unavailable; check companion authentication.'; });
+  }).catch(() => { $('dict-status').textContent = 'Dictation provider configuration unavailable; check Harken server authentication.'; });
 }
 if (!desktop) void loadDictationProviders();
 // Opt-in voice loop shared by browser and native WebView. Every async continuation is bound to an epoch/thread.
@@ -1009,14 +1548,16 @@ const voiceControls = document.createElement('div'); voiceControls.className = '
 voiceControls.innerHTML = '<button id="handsfree" type="button" aria-pressed="false">Start hands-free (local only)</button><button id="speech-stop" type="button">Stop readback</button><label><input id="auto-read" type="checkbox"> Auto-read new responses (local voice)</label><span id="voice-state" role="status">Stopped</span>';
 dictationPanel.append(voiceControls);
 dictMic.after($('handsfree'));
+$('handsfree').after($('speech-stop'));
 const readSnapshots = new Map(), readSpoken = new Map();
 const voiceFeedback = document.createElement('div'); voiceFeedback.id = 'voice-feedback';
 voiceFeedback.setAttribute('role', 'status'); voiceFeedback.hidden = true;
-$('prompt').before(voiceFeedback);
+document.querySelector('.composer').before(voiceFeedback);
 let voiceFeedbackTimer = null, voiceSendTracking = null;
 function voiceResult(text) {
   clearTimeout(voiceFeedbackTimer);
-  voiceFeedback.textContent = text; voiceFeedback.hidden = false;
+  voiceFeedback.textContent = text; voiceFeedback.title = text; voiceFeedback.hidden = false;
+  voiceFeedbackTimer = setTimeout(() => { voiceFeedback.hidden = true; }, 6000);
 }
 function voiceDelivery(thread, record) {
   if (!voiceSendTracking || voiceSendTracking.thread !== thread || !record) return;
@@ -1031,7 +1572,10 @@ function voiceDelivery(thread, record) {
 }
 function voiceState(text) {
   $('voice-state').textContent = text;
-  $('handsfree').title = handsfree ? 'Hands-free ON: speak, pause, review draft, then say send it.' : 'Hands-free OFF: ordinary dictation does not execute voice commands.';
+  $('handsfree').setAttribute('aria-label', handsfree ? 'Stop listening' : 'Start hands-free (local only)');
+  $('handsfree').innerHTML = controlIcon('handsfree');
+  $('handsfree').title = text + '. ' + (handsfree ? 'Hands-free ON: speak, pause, review draft, then say send it.' : 'Hands-free OFF: ordinary dictation does not execute voice commands.');
+  $('speech-stop').hidden = !speaking;
 }
 function readableText(node) {
   const copy = node.cloneNode(true);
@@ -1046,7 +1590,7 @@ function observeReadback(id, status, messages) {
   const pending = readPending.get(id) || new Map();
   for (const [key, text] of current) if (prior.get(key) !== text) pending.set(key, text);
   readPending.set(id, pending);
-  if (!['idle', 'done'].includes(status) || speaking) return;
+  if (!['idle', 'done'].includes(status) || speaking || readbackNeedsGesture) return;
   // Filter the chronological transcript once. Never put the newest response
   // before older progress records accumulated while the session was working.
   const fresh = [...current].filter(([key, text]) => text &&
@@ -1066,9 +1610,14 @@ let activeUtterance = null;
 let readbackVoiceUri = null;
 window.speechSynthesis?.addEventListener?.('voiceschanged', () => { if ($('auto-read')?.checked) refresh(); });
 // Baseline is captured at enable; old messages are never backfilled.
-$('auto-read').onchange = () => { readPending.clear(); readSnapshots.clear(); };
+try { $('auto-read').checked = localStorage.getItem('harken.autoRead') === 'true'; } catch {}
+let readbackNeedsGesture = false;
+$('auto-read').onchange = () => {
+  readPending.clear(); readSnapshots.clear(); readbackNeedsGesture = false;
+  try { localStorage.setItem('harken.autoRead', String($('auto-read').checked)); } catch {}
+};
 function stopSpeech(resume = true) {
-  speechEpoch++; speaking = false; window.speechSynthesis?.cancel();
+  speechEpoch++; speaking = false; $('speech-stop').hidden = true; window.speechSynthesis?.cancel();
   const epoch = voiceEpoch;
   if (resume) setTimeout(() => resumeHandsfree(epoch), 300); else voiceState(handsfree ? 'Draft ready' : 'Stopped');
 }
@@ -1077,6 +1626,7 @@ function speakText(text, onComplete = null) {
   const voice = voices.find(v => v.voiceURI === readbackVoiceUri) || voices.find(v => /^en\b/i.test(v.lang)) || voices[0];
   if (voice) readbackVoiceUri = voice.voiceURI;
   if (!voice || !text || !window.SpeechSynthesisUtterance) { voiceState('Local readback unavailable (no local voice/text)'); return false; }
+  readbackNeedsGesture = false;
   stopSpeech(false);
   const epoch = voiceEpoch, speech = ++speechEpoch, thread = selected;
   if (handsfree) { dictDeleted++; dictAbort?.abort(); dictStop(); }
@@ -1087,26 +1637,29 @@ function speakText(text, onComplete = null) {
   activeUtterance = utterance;
   utterance.onend = () => {
     if (speech !== speechEpoch) return;
-    speaking = false; activeUtterance = null;
+    speaking = false; $('speech-stop').hidden = true; activeUtterance = null;
     onComplete?.();
     if (selected === thread) setTimeout(() => resumeHandsfree(epoch), 300);
   };
   utterance.onerror = event => {
     if (speech !== speechEpoch) return;
-    speaking = false; activeUtterance = null;
-    $('auto-read').checked = false;
-    voiceResult('Read-back failed (' + (event.error || 'browser speech error') + '). Click Read aloud to retry; auto-read paused.');
+    speaking = false; $('speech-stop').hidden = true; activeUtterance = null;
+    readbackNeedsGesture = true;
+    voiceResult('Read-back blocked (' + (event.error || 'browser speech error') + '). Tap a response speaker to enable playback. Auto-read remains enabled.');
     if (selected === thread) setTimeout(() => resumeHandsfree(epoch), 300);
   };
   try { window.speechSynthesis.speak(utterance); return true; }
-  catch { speaking = false; activeUtterance = null; voiceResult('Browser blocked read-back. Click Read aloud to start playback.'); return false; }
+  catch { speaking = false; $('speech-stop').hidden = true; activeUtterance = null; voiceResult('Browser blocked read-back. Click Read aloud to start playback.'); return false; }
 }
+$('speech-stop').innerHTML = controlIcon('stop');
+$('speech-stop').setAttribute('aria-label', 'Stop readback'); $('speech-stop').title = 'Stop readback';
+voiceState('Stopped');
 $('speech-stop').onclick = () => stopSpeech();
 function stopHandsfree() {
   handsfree = false; voiceEpoch++; voiceThread = null;
   dictDeleted++; dictAbort?.abort(); dictStop(); dictClip = null;
   $('handsfree')?.setAttribute('aria-pressed', 'false');
-  if ($('handsfree')) $('handsfree').textContent = 'Hands-free';
+  if ($('handsfree')) $('handsfree').innerHTML = controlIcon('handsfree');
   if ($('voice-state')) voiceState('Stopped');
 }
 function resumeHandsfree(epoch) {
@@ -1124,8 +1677,10 @@ $('handsfree').onclick = () => {
   handsfree = true; voiceThread = selected; voiceEpoch++;
   // Hands-free includes response playback; baseline already excludes old messages.
   $('auto-read').checked = true;
+  readbackNeedsGesture = false;
+  try { localStorage.setItem('harken.autoRead', 'true'); } catch {}
   readPending.clear();
-  $('handsfree').setAttribute('aria-pressed', 'true'); $('handsfree').textContent = 'Stop listening';
+  $('handsfree').setAttribute('aria-pressed', 'true'); $('handsfree').innerHTML = controlIcon('handsfree');
   voiceResult('Hands-free ON. Speak your prompt, pause, review the draft, then say "send it" separately.');
   resumeHandsfree(voiceEpoch);
 };
@@ -1138,13 +1693,14 @@ function voiceTranscript(text, epoch, target) {
   if (repeated || ambiguousCommand) {
     stopHandsfree();
     voiceState('Paused: ambiguous or repeated speech. Review the raw result; draft unchanged.');
-    dictationPanel.open = true;
+    openVoiceSettings();
     return;
   }
   if (command === 'stop listening') { stopHandsfree(); return; }
   if (command === 'discard') { $('prompt').value = ''; $('prompt').dispatchEvent(new Event('input')); voiceState('Draft ready (cleared)'); return; }
   if (command === 'send it') {
     composer();
+    if (screenshotDrafts.has(selected)) { voiceResult('Screenshot requires explicit Send click. Nothing sent.'); return; }
     if ($('prompt').value.trim() && !/^[\s]*[\/<]/.test($('prompt').value) && !$('send-button').disabled) {
       voiceSendTracking = {thread:selected, requestId:null};
       voiceResult('Heard: "send it". ' + (shouldQueue() ? 'Adding draft to queue...' : 'Submitting draft...') + ' Watch the message in the conversation; do not repeat.');

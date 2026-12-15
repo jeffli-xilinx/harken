@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-spec = importlib.util.spec_from_file_location('companion', Path(__file__).resolve().parents[1] / 'server.py')
+spec = importlib.util.spec_from_file_location('harken_server', Path(__file__).resolve().parents[1] / 'server.py')
 server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server)
 
@@ -46,6 +46,69 @@ class JournalTests(unittest.TestCase):
 
     def send(self, request=None):
         return self.journal.send(request or self.request, [self.agent])
+
+    def test_explicit_reconciliation_audit_and_restart(self):
+        self.send()
+        candidate = str(uuid.uuid4())
+        self.source.write_text(json.dumps(dict(type='user', uuid=candidate, sessionId=self.agent['session'], message={'content': 'Other terminal draft ' + self.request['text']})) + '\n')
+        self.assertEqual(self.journal.status(self.agent['id'])['state'], 'submitted')
+        with self.journal.connect() as db:
+            db.execute('INSERT INTO queues (thread,session_key,paused,reason,heartbeat) VALUES (?,?,0,?,0)', (self.agent['id'], self.agent['session'], 'Ready'))
+        evidence = self.journal.reconciliation_evidence(self.agent['id'], [self.agent])
+        payload = dict(thread=self.agent['id'], request_id=self.request['request_id'], evidence_token=evidence['evidence_token'], decision='received', candidate_uuid=candidate, reason='I reviewed the combined user text and confirm inclusion')
+        with self.assertRaises(ValueError):
+            self.journal.reconcile_submission(dict(payload, candidate_uuid=str(uuid.uuid4())), [self.agent])
+        self.assertEqual(self.journal.reconcile_submission(payload, [self.agent])['state'], 'acknowledged')
+        with self.assertRaises(ValueError):
+            self.journal.reconcile_submission(payload, [self.agent])
+        self.assertEqual(self.send()['state'], 'acknowledged')
+        self.assertEqual(self.dispatches, 1)
+        self.assertTrue(self.journal.queue_status(self.agent['id'])['paused'])
+        # Background ticks never unpause; an explicit Resume releases the manual barrier.
+        self.journal.queue_action(dict(action='tick', thread=self.agent['id']), [self.agent], internal=True)
+        self.assertTrue(self.journal.queue_status(self.agent['id'])['paused'])
+        self.journal.queue_action(dict(action='resume', thread=self.agent['id']), [self.agent])
+        self.assertFalse(self.journal.queue_status(self.agent['id'])['paused'])
+        with self.journal.connect() as db:
+            self.assertEqual(db.execute('SELECT busy_seen FROM queues').fetchone()[0], 1)
+        self.journal = server.SubmissionJournal(self.directory)
+        self.assertEqual(self.journal.status(self.agent['id'])['state'], 'acknowledged')
+        self.assertTrue(self.journal.queue_status(self.agent['id'])['paused'])
+        with self.journal.connect() as db:
+            audit = db.execute('SELECT * FROM reconciliation_audit').fetchone()
+            self.assertEqual(audit['old_state'], 'submitted')
+            self.assertEqual(audit['candidate_uuid'], candidate)
+            self.assertEqual(audit['reason'], payload['reason'])
+            self.assertEqual(audit['prompt_hash'], server.hashlib.sha256(self.request['text'].encode()).hexdigest())
+
+    def test_reconciliation_stale_and_wrong_identity(self):
+        self.send()
+        evidence = self.journal.reconciliation_evidence(self.agent['id'], [self.agent])
+        payload = dict(thread=self.agent['id'], request_id=self.request['request_id'], evidence_token=evidence['evidence_token'], decision='close-unresolved', reason='Receipt cannot be established; no resend')
+        self.source.write_text('{}\n')
+        with self.assertRaises(ValueError):
+            self.journal.reconcile_submission(payload, [self.agent])
+        with self.assertRaises(ValueError):
+            self.journal.reconciliation_evidence(self.agent['id'], [dict(self.agent, session=str(uuid.uuid4()))])
+        payload['evidence_token'] = self.journal.reconciliation_evidence(self.agent['id'], [self.agent])['evidence_token']
+        self.assertEqual(self.journal.reconcile_submission(payload, [self.agent])['state'], 'closed-unresolved')
+        self.assertEqual(self.dispatches, 1)
+
+    def test_reconciliation_first_candidate_and_truncation(self):
+        self.send()
+        first, later = str(uuid.uuid4()), str(uuid.uuid4())
+        self.source.write_text(''.join(json.dumps(dict(type='user', uuid=i, message={'content': text})) + '\n' for i, text in [(first, 'Interleaved text'), (later, self.request['text'])]))
+        evidence = self.journal.reconciliation_evidence(self.agent['id'], [self.agent])
+        self.assertEqual([c['uuid'] for c in evidence['candidates']], [first])
+        payload = dict(thread=self.agent['id'], request_id=self.request['request_id'], evidence_token=evidence['evidence_token'], decision='received', candidate_uuid=later, reason='Cannot skip earlier user turn')
+        with self.assertRaises(ValueError):
+            self.journal.reconcile_submission(payload, [self.agent])
+        replacement = self.root / 'replacement'
+        replacement.write_text('')
+        replacement.replace(self.source)
+        with self.assertRaises(ValueError):
+            self.journal.reconcile_submission(payload, [self.agent])
+        self.assertEqual(self.dispatches, 1)
 
     def test_duplicate_ack_and_digest_conflict(self):
         self.assertEqual(self.send()['state'], 'submitted')
@@ -124,13 +187,13 @@ class JournalTests(unittest.TestCase):
         for text, confirmation in [('/clear', False), ('/clear', 1), ('/clear ', True), ('/clear extra', True), ('/cost', True)]:
             with self.assertRaises(ValueError):
                 self.send(dict(self.request, text=text, confirmed_clear=confirmation))
-        self.request.update(text='/clear', confirmed_clear=True)
+        self.request.update(text='/clear')
         self.fail = True
         self.assertEqual(self.send()['state'], 'unknown')
         self.assertEqual(self.send()['state'], 'unknown')
         self.assertEqual(self.dispatches, 1)
         envelope = '<command-name>/clear</command-name><command-message>clear</command-message><command-args></command-args>'
-        self.assertFalse(server.command_envelope(envelope, '/clear'))
+        self.assertTrue(server.command_envelope(envelope, '/clear'))
         self.assertTrue(server.command_envelope(envelope, '/clear', True))
         # New conversation UUID is not blocked or inferred successful by old unknown.
         new_agent = dict(self.agent, id='b' * 64, session=str(uuid.uuid4()))
@@ -402,10 +465,75 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.dispatches, 1)
         self.assertTrue(self.journal.queue_status(self.agent['id'])['paused'])
 
+    def test_unconfirmed_receipt_auto_discard_no_replay(self):
+        self.send()
+        now = server.time.time()
+        with self.journal.connect() as db:
+            db.execute('UPDATE requests SET created_at=? WHERE request_id=?', (now, self.request['request_id']))
+        with patch.object(server.time, 'time', return_value=now + 29):
+            self.assertEqual(self.journal.status(self.agent['id'])['state'], 'submitted')
+        with patch.object(server.time, 'time', return_value=now + 31):
+            self.assertEqual(self.journal.status(self.agent['id'])['state'], 'discarded')
+        self.assertEqual(self.send()['state'], 'discarded')
+        self.assertEqual(self.dispatches, 1)
+
+    def test_model_selection_dedicated_catalog_and_no_retry(self):
+        model = 'fixture-model[1m]'
+        self.request['text'] = '/model ' + model
+        payload = dict(request_id=self.request['request_id'], thread=self.agent['id'], model=model)
+        with self.assertRaises(ValueError):
+            self.send()
+        with patch.object(server, 'model_catalog', return_value={'options': [{'model': model}]}):
+            first = self.journal.select_model(payload, [self.agent])
+            second = self.journal.select_model(payload, [self.agent])
+            self.assertEqual(first['requested_model'], model)
+            self.assertEqual(first['model_change_state'], 'unverified')
+            self.assertEqual(first, second)
+            self.assertEqual(self.dispatches, 1)
+            self.source.write_text(json.dumps({'type': 'user', 'uuid': str(uuid.uuid4()), 'message': {'content': '<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>' + model + '</command-args>'}}) + '\n')
+            observed = self.journal.status(self.agent['id'])
+            self.assertEqual(observed['state'], 'observed')
+            self.assertEqual(observed['model_change_state'], 'unverified')
+            for bad in ('unknown', 'fixture\n/model other', '/model other'):
+                with self.assertRaises(ValueError):
+                    self.journal.select_model(dict(payload, model=bad), [self.agent])
+        self.assertEqual(self.dispatches, 1)
+
+    def test_model_selection_busy_and_identity_guard(self):
+        self.request['text'] = '/model fixture'
+        payload = dict(request_id=self.request['request_id'], thread=self.agent['id'], model='fixture')
+        with patch.object(server, 'model_catalog', return_value={'options': [{'model': 'fixture'}]}):
+            self.current['agent_session']['value'] = str(uuid.uuid4())
+            result = self.journal.select_model(payload, [self.agent])
+        self.assertEqual(result['state'], 'rejected')
+        self.assertEqual(self.dispatches, 0)
+
+    def test_model_catalog_precedence_and_no_secret_leak(self):
+        home = self.root / 'home'
+        project = self.root / 'project'
+        for directory in (home / '.claude', project / '.claude'):
+            directory.mkdir(parents=True)
+        (home / '.claude/settings.json').write_text(json.dumps({'env': {'API_KEY': 'do-not-expose'}, 'modelPicker': {'replaceBuiltInOptions': True, 'options': [{'model': 'fixture-a', 'label': 'Fixture A'}]}}))
+        with patch.object(server.Path, 'home', return_value=home):
+            result = server.model_catalog({'project': str(project)})
+            self.assertEqual(result['options'][0]['model'], 'fixture-a')
+            self.assertNotIn('do-not-expose', json.dumps(result))
+            (project / '.claude/settings.local.json').write_text(json.dumps({'modelPicker': {'options': [{'model': 'fixture-b'}]}}))
+            self.assertEqual(server.model_catalog({'project': str(project)})['options'][0]['model'], 'fixture-b')
+            (project / '.claude/settings.local.json').write_text('{broken')
+            self.assertEqual(server.model_catalog({'project': str(project)})['options'], [])
+
+    def test_first_prompt_without_transcript(self):
+        with patch.object(server, 'transcript', side_effect=ValueError('No transcript')), patch.object(server.Path, 'glob', return_value=iter([])):
+            self.assertEqual(self.send()['state'], 'submitted')
+            self.assertEqual(self.send()['state'], 'submitted')
+        self.assertEqual(self.dispatches, 1)
+        self.assertEqual(self.journal.status(self.agent['id'])['state'], 'submitted')
+
     def test_forbidden_input_and_private_state(self):
         self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.journal.path.stat().st_mode & 0o777, 0o600)
-        for text in ('/clear', '\x1b[A', 'a' * 32769, ''):
+        for text in ('/clear extra', '\x1b[A', 'a' * 32769, ''):
             with self.assertRaises(ValueError):
                 self.send(dict(self.request, text=text))
         self.assertEqual(self.dispatches, 0)

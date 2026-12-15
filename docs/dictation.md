@@ -2,7 +2,7 @@
 
 The browser and native Windows Tauri UI share composer dictation and readback
 controls, gated by actual browser/WebView APIs and user microphone permission.
-Open the browser companion on localhost (including an SSH localhost forward).
+Open the browser Harken server on localhost (including an SSH localhost forward).
 Remote plain HTTP cannot record a mic. Native transcription uses a fixed,
 authenticated Rust IPC bridge over the existing SSH tunnel, not frontend HTTP.
 Windows microphone capture and local speech voices are runtime-unverified;
@@ -12,8 +12,8 @@ see [Voice Platforms](voice-platforms.md) for the capability and test matrix.
 
 Local faster-whisper is the default selection when configured. No API key or
 service charge is needed. Audio is sent through the trusted localhost connection
-to the companion host / VDI, then processed there on CPU; no cloud audio upload.
-Install and download explicitly BEFORE starting the companion, not during a request:
+to the Harken server host / VDI, then processed there on CPU; no cloud audio upload.
+Install and download explicitly BEFORE starting the Harken server, not during a request:
 
 ```sh
 conda activate harken-dev
@@ -22,7 +22,7 @@ python -m pip install faster-whisper==1.2.1 av==16.1.0 ctranslate2==4.9.3
 export HF_HOME="/scratch/$USER/tmp/harken-hf-cache"
 export HARKEN_WHISPER_MODEL_DIR="/scratch/$USER/tmp/harken-models/base.en"
 python -c 'import os; from huggingface_hub import snapshot_download; snapshot_download("Systran/faster-whisper-base.en", local_dir=os.environ["HARKEN_WHISPER_MODEL_DIR"], allow_patterns=["model.bin", "config.json", "tokenizer.json", "vocabulary.txt"])'
-# Start the companion in this environment using normal discovery/access options.
+# Start the Harken server in this environment using normal discovery/access options.
 ```
 
 Only the trusted host environment can select the absolute model directory; clients
@@ -61,14 +61,14 @@ ComposerSpeechButton.tsx and useDictationShortcut.ts, not copied React code.
 
 ## Cloud host setup
 
-Set OPENAI_API_KEY and/or DEEPGRAM_API_KEY in the companion host environment
+Set OPENAI_API_KEY and/or DEEPGRAM_API_KEY in the Harken server host environment
 before starting server.py. Never put provider keys in browser settings, URLs,
 source files, or shell commands containing literal keys. For example, in Bash:
 
 ```sh
 read -rsp 'OpenAI key: ' OPENAI_API_KEY; export OPENAI_API_KEY; printf '\n'
 read -rsp 'Deepgram key: ' DEEPGRAM_API_KEY; export DEEPGRAM_API_KEY; printf '\n'
-# Start the companion using your normal discovery/access options.
+# Start the Harken server using your normal discovery/access options.
 ```
 
 Optional host-only OPENAI_DICTATION_MODEL: gpt-transcribe (default),

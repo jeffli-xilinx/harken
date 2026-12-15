@@ -66,11 +66,13 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
     await page.goto(`http://127.0.0.1:${server.address().port}/#token=synthetic`);
     if (native) {
       await page.locator('#ssh-target').fill('fixture');
-      await page.locator('#companion-token').fill('synthetic');
+      await page.locator('#server-token').fill('synthetic');
       await page.locator('#connect-button').click();
     }
-    await page.getByRole('button',{name:/Dictation fixture/}).click();
-    await page.locator('#dictation summary').click();
+    await page.locator('button.thread').filter({hasText:'Dictation fixture'}).click();
+    if (!(await page.locator('#settings-dialog').isVisible())) await page.locator('#settings-trigger').click();
+    await page.locator('#dictation').evaluate(el=>el.open=true);
+    await page.locator('#settings-close').click();
     await page.locator('#dict-record').click();
     assert.equal(calls.length,0);
     assert.equal(await page.locator('#dict-consent').count(),0);
@@ -85,6 +87,7 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
     await page.locator('#prompt').fill('');
     await page.locator('#dict-results').evaluate(e=>e.replaceChildren());
     calls.length=0;
+    if (!(await page.locator('#settings-dialog').isVisible())) await page.locator('#settings-trigger').click();
     assert(!(await page.locator('#dict-compare').isDisabled()));
     assert.equal(await page.locator('#dict-provider').inputValue(),'local');
     assert((await page.locator('#dict-compare').textContent()).includes('local runs'));
@@ -107,6 +110,7 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
     assert(await page.locator('#dict-transcribe').isDisabled());assert(await page.evaluate(()=>window.micStops>0));
     await page.locator('#dict-provider').selectOption('local');
     assert.equal(calls.length,3); // Selecting a provider alone makes no requests.
+    await page.locator('#settings-close').click();
     await page.evaluate(()=>window.deferMic=true);
     await page.keyboard.press('Control+Shift+D');
     await page.waitForFunction(()=>Boolean(window.resolveMic));
@@ -122,8 +126,9 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
     assert.equal(await page.locator('#prompt').inputValue(),'Raw transcript');
     assert.equal(calls.length,4);
     await page.evaluate(()=>{ selected='a'.repeat(64); });
+    if (!(await page.locator('#settings-dialog').isVisible())) await page.locator('#settings-trigger').click();
     await page.locator('#dict-delete').click();
-    await page.locator('#dictation summary').click();
+    await page.locator('#settings-close').click();
     await page.keyboard.press('Control+Shift+D');
     await page.screenshot({path:path.join(process.env.SCREENSHOT_DIR || home, 'harken-dictation-recording.png')});
     await page.keyboard.press('Escape');
@@ -132,7 +137,8 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
     await page.keyboard.press('Control+Shift+D');
     await page.keyboard.press('Control+Shift+D');
     while(!releaseResponse) await new Promise(resolve=>setTimeout(resolve,10));
-    await page.locator('#dictation summary').click();
+    if (!(await page.locator('#settings-dialog').isVisible())) await page.locator('#settings-trigger').click();
+    await page.locator('#dictation').evaluate(el=>el.open=true);
     await page.locator('#dict-delete').click();
     releaseResponse();
     await page.waitForTimeout(100);

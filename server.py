@@ -1,6 +1,7 @@
-"""Harken companion: read-only by default, optional coordinated live submission."""
+"""Harken server: read-only by default, optional coordinated live submission."""
 import argparse
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -22,10 +23,55 @@ import importlib.util
 _dictation_spec = importlib.util.spec_from_file_location('harken_dictation', ROOT / 'dictation.py')
 dictation = importlib.util.module_from_spec(_dictation_spec)
 _dictation_spec.loader.exec_module(dictation)
+_attachment_spec = importlib.util.spec_from_file_location('harken_attachments', ROOT / 'attachments.py')
+attachments = importlib.util.module_from_spec(_attachment_spec)
+_attachment_spec.loader.exec_module(attachments)
 # Information-only, argument-free commands. Interactive/state-changing commands stay blocked.
-SAFE_COMMANDS = frozenset(('/cost', '/context'))
+SAFE_COMMANDS = frozenset(('/cost', '/context', '/clear'))
 
-CONFIRMED_COMMANDS = {'/clear': 'confirmed_clear', '/compact': 'confirmed_compact'}
+CONFIRMED_COMMANDS = {'/compact': 'confirmed_compact'}
+
+
+MODEL_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,199}')
+
+
+def model_catalog(agent):
+    """Configured picker rows, not a provider availability or billing probe."""
+    paths = [Path.home() / '.claude/settings.json']
+    project = agent.get('project')
+    if isinstance(project, str) and Path(project).is_absolute():
+        paths.extend(Path(project) / '.claude' / name for name in ('settings.json', 'settings.local.json'))
+    picker = None
+    try:
+        for path in paths:
+            if not path.exists():
+                continue
+            with path.open('rb') as stream:
+                raw = stream.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                raise ValueError('Settings too large')
+            settings = json.loads(raw)
+            if not isinstance(settings, dict):
+                raise ValueError('Invalid settings')
+            if 'modelPicker' in settings:
+                picker = settings['modelPicker']
+        if not isinstance(picker, dict) or not isinstance(picker.get('options'), list) or len(picker['options']) > 200:
+            raise ValueError('No configured picker')
+        options, seen = [], set()
+        for row in picker['options']:
+            if not isinstance(row, dict) or not isinstance(row.get('model'), str) or not MODEL_ID.fullmatch(row['model']):
+                raise ValueError('Invalid model row')
+            if row['model'] in seen:
+                continue
+            seen.add(row['model'])
+            options.append({'model': row['model'], 'label': str(row.get('label') or row['model'])[:200],
+                            'description': str(row.get('description') or '')[:1000]})
+        return {'options': options, 'source': 'configured-cli-picker',
+                'replaces_builtins': picker.get('replaceBuiltInOptions') is True,
+                'notice': 'Configured CLI models; availability and live session selection are not verified. Managed settings, CLI flags, or remote-host settings may differ.'}
+    except (OSError, ValueError, TypeError):
+        return {'options': [], 'source': None, 'replaces_builtins': False,
+                'notice': 'No valid configured CLI model picker is available; no default catalog is invented.'}
 
 
 def rename_argument(text):
@@ -39,6 +85,9 @@ def rename_argument(text):
 
 def command_envelope(content, expected, confirmed_clear=False, confirmed_compact=False):
     confirmed = (expected == '/clear' and confirmed_clear is True) or (expected == '/compact' and confirmed_compact is True)
+    if isinstance(expected, str) and expected.startswith('/model ') and MODEL_ID.fullmatch(expected[7:]) and isinstance(content, str):
+        match = re.fullmatch(r'\s*<command-name>/model</command-name>\s*<command-message>model</command-message>\s*<command-args>([^<]*)</command-args>\s*', content)
+        return bool(match and match.group(1) == expected[7:])
     name = rename_argument(expected)
     if name is not None and isinstance(content, str):
         match = re.fullmatch(r'\s*<command-name>/rename</command-name>\s*<command-message>rename</command-message>\s*<command-args>([^<]*)</command-args>\s*', content)
@@ -182,11 +231,14 @@ class SubmissionJournal:
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
             raise ValueError('Journal must be a private owner-only regular file')
         self.lock = threading.RLock()
+        self.evidence_secret = secrets.token_bytes(32)
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS requests (request_id TEXT PRIMARY KEY, thread TEXT, digest TEXT, state TEXT, detail TEXT, payload TEXT, source TEXT, dev INTEGER, inode INTEGER, offset INTEGER, observed_uuid TEXT)')
             columns = {r[1] for r in db.execute('PRAGMA table_info(requests)')}
             if 'session_key' not in columns:
                 db.execute("ALTER TABLE requests ADD COLUMN session_key TEXT NOT NULL DEFAULT ''")
+            if 'created_at' not in columns:
+                db.execute('ALTER TABLE requests ADD COLUMN created_at REAL NOT NULL DEFAULT 0')
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS pending_session ON requests(thread) WHERE state IN ('submitted','unknown')")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS pending_claude ON requests(session_key) WHERE state IN ('submitted','unknown') AND session_key != ''")
 
@@ -197,8 +249,13 @@ class SubmissionJournal:
                 db.execute('ALTER TABLE queues ADD COLUMN busy_seen INTEGER NOT NULL DEFAULT 0')
             if 'continue_when_disconnected' not in columns:
                 db.execute('ALTER TABLE queues ADD COLUMN continue_when_disconnected INTEGER NOT NULL DEFAULT 1')
+            db.execute('CREATE TABLE IF NOT EXISTS reconciliation_audit (id INTEGER PRIMARY KEY, request_id TEXT, thread TEXT, old_state TEXT, evidence_token TEXT, candidate_uuid TEXT, decision TEXT, reason TEXT, timestamp REAL, prompt_hash TEXT)')
             db.execute('CREATE TABLE IF NOT EXISTS queue_items (id TEXT PRIMARY KEY, thread TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL)')
-            db.execute("UPDATE queues SET paused=1, reason='Companion restarted; explicit resume required', heartbeat=0")
+            if 'attachment_ids' not in {r[1] for r in db.execute('PRAGMA table_info(queue_items)')}:
+                db.execute("ALTER TABLE queue_items ADD COLUMN attachment_ids TEXT NOT NULL DEFAULT '[]'")
+            db.execute("UPDATE queues SET paused=1, reason='Harken server restarted; explicit resume required', heartbeat=0")
+
+        self.attachments = attachments.Store(self)
 
     def queue_status(self, thread):
         # Read-only: GET never reconciles, dispatches, or refreshes a heartbeat.
@@ -222,6 +279,9 @@ class SubmissionJournal:
         action = payload.get('action')
         fields = {'enqueue': {'item_id', 'text'}, 'edit': {'item_id', 'text'}, 'remove': {'item_id'},
                   'resume': set(), 'pause': set(), 'sendnext': set(), 'tick': set(), 'configure': {'background'}}
+        ids = payload.get('attachment_ids', [])
+        if 'attachment_ids' in payload and action == 'enqueue':
+            fields['enqueue'] = fields['enqueue'] | {'attachment_ids'}
         if action not in fields or set(payload) != {'action', 'thread'} | fields[action]:
             raise ValueError('Invalid queue action')
         if action == 'configure' and type(payload['background']) is not bool:
@@ -234,8 +294,10 @@ class SubmissionJournal:
                 raise ValueError('Invalid item ID')
         if 'text' in payload:
             text = payload['text']
-            if not isinstance(text, str) or not text.strip() or len(text.encode()) > 32768 or text.lstrip().startswith(('/', '<')) or any(ord(c) < 32 and c not in '\n\t' or 127 <= ord(c) < 160 for c in text):
+            if not isinstance(text, str) or (not text.strip() and not ids) or len(text.encode()) > 32768 or text.lstrip().startswith(('/', '<')) or any(ord(c) < 32 and c not in '\n\t' or 127 <= ord(c) < 160 for c in text):
                 raise ValueError('Queue accepts ordinary bounded text only')
+        if ids:
+            self.attachments.prompt(thread, payload.get('text', ''), ids, agents)
         with self.lock:
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
@@ -265,13 +327,13 @@ class SubmissionJournal:
                         if unsafe:
                             raise ValueError('Identity changed')
                         if item:
-                            if item['thread'] != thread or item['text'] != payload['text']:
+                            if item['thread'] != thread or item['text'] != payload['text'] or json.loads(item['attachment_ids']) != ids:
                                 raise ValueError('Queue item conflict')
                         else:
                             count = db.execute("SELECT count(*) FROM queue_items i JOIN queues q ON q.thread=i.thread WHERE q.session_key=? AND i.state IN ('queued','claimed')", (q['session_key'],)).fetchone()[0]
                             if count >= 20:
                                 raise ValueError('Queue full')
-                            db.execute("INSERT INTO queue_items VALUES (?,?,?,'queued')", (payload['item_id'], thread, payload['text']))
+                            db.execute("INSERT INTO queue_items (id,thread,text,state,attachment_ids) VALUES (?,?,?,'queued',?)", (payload['item_id'], thread, payload['text'], json.dumps(ids)))
                     else:
                         if not item or item['thread'] != thread or item['state'] != 'queued':
                             raise ValueError('Only queued items can be changed')
@@ -287,6 +349,10 @@ class SubmissionJournal:
                     # A crash after claiming is intentionally not replayable, even without a request row.
                     if not db.execute("SELECT 1 FROM queue_items WHERE thread=? AND state='claimed'", (thread,)).fetchone():
                         db.execute("UPDATE queues SET paused=0, reason='Ready' WHERE thread=?", (thread,))
+                        # Only an explicit Resume may release the manual-resolution barrier.
+                        manual = db.execute("SELECT state FROM requests WHERE request_id=?", (q['last_request'],)).fetchone()
+                        if manual and manual['state'] in ('acknowledged', 'closed-unresolved'):
+                            db.execute('UPDATE queues SET busy_seen=1 WHERE thread=?', (thread,))
                 if not internal and action in ('tick', 'resume', 'enqueue'):
                     db.execute('UPDATE queues SET heartbeat=? WHERE thread=?', (time.time(), thread))
                 q = db.execute('SELECT * FROM queues WHERE thread=?', (thread,)).fetchone()
@@ -302,7 +368,10 @@ class SubmissionJournal:
             # Claim committed before send; no SQLite transaction held across journal.send.
             if item:
                 try:
-                    result = self.send(dict(request_id=item['id'], thread=thread, text=item['text']), agents)
+                    outgoing = dict(request_id=item['id'], thread=thread, text=item['text'])
+                    if json.loads(item['attachment_ids']):
+                        outgoing['attachment_ids'] = json.loads(item['attachment_ids'])
+                    result = self.send(outgoing, agents)
                 except Exception:
                     with self.connect() as db:
                         db.execute("UPDATE queues SET paused=1, reason='Dispatch uncertain; inspect terminal' WHERE thread=?", (thread,))
@@ -317,16 +386,30 @@ class SubmissionJournal:
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA synchronous=FULL')
-        # Directory is private; SQLite rollback journals inherit database mode.
+        # Expire uncertainty, never replay it or label it as confirmed delivery.
+        # Preserve request IDs/digests so duplicate submissions stay non-replayable.
+        if 'created_at' in {r[1] for r in db.execute('PRAGMA table_info(requests)')}:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='queue_items'").fetchone():
+                db.execute("UPDATE queue_items SET state='discarded' WHERE id IN (SELECT request_id FROM requests WHERE state IN ('submitted','unknown') AND created_at < ?)", (time.time() - 30,))
+            db.execute("UPDATE requests SET state='discarded', detail='Unconfirmed receipt discarded after timeout; not resent and delivery unproven' WHERE state IN ('submitted','unknown') AND created_at < ?", (time.time() - 30,))
+            db.commit()
         return db
 
     @staticmethod
     def public(row):
-        return {k: row[k] for k in ('request_id', 'thread', 'state', 'detail', 'observed_uuid')} if row else None
+        if not row:
+            return None
+        result = {k: row[k] for k in ('request_id', 'thread', 'state', 'detail', 'observed_uuid')}
+        text = json.loads(row['payload']).get('text', '')
+        if text.startswith('/model '):
+            result.update(requested_model=text[7:], model_change_state='unverified')
+        return result
 
     def reconcile(self, db, row):
         if not row or row['state'] not in ('submitted', 'unknown'):
             return row
+        if not row['source']:
+            return row  # First-turn transcript did not exist; timeout clears uncertainty.
         try:
             with open(row['source'], 'rb') as stream:
                 info = os.fstat(stream.fileno())
@@ -373,17 +456,118 @@ class SubmissionJournal:
             pass
         return row
 
+    def reconciliation_evidence(self, thread, agents, db=None):
+        """Read only the pinned transcript and FIRST ordinary user turn. Never match loosely."""
+        if not isinstance(thread, str) or not re.fullmatch('[a-f0-9]{64}', thread):
+            raise ValueError('Invalid thread')
+        if db is None:
+            with self.lock, self.connect() as connection:
+                return self.reconciliation_evidence(thread, agents, connection)
+        agent = next((a for a in agents if a['id'] == thread), None)
+        if not agent or sum(a['session'] == agent['session'] for a in agents) != 1:
+            raise ValueError('Unique allowed session required')
+        row = db.execute("SELECT * FROM requests WHERE thread=? AND state IN ('submitted','unknown') ORDER BY rowid DESC LIMIT 1", (thread,)).fetchone()
+        if not row or row['session_key'] != agent['session'] or str(transcript(agent)) != row['source']:
+            raise ValueError('Pending pinned session unavailable')
+        candidates = []
+        with open(row['source'], 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if (info.st_dev, info.st_ino) != (row['dev'], row['inode']) or info.st_size < row['offset']:
+                raise ValueError('Transcript replaced or truncated')
+            stream.seek(row['offset'])
+            data = stream.read(4 * 1024 * 1024)
+            for line in data.splitlines(keepends=True):
+                if not line.endswith(b'\n'):
+                    break
+                try:
+                    item = json.loads(line)
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                if not isinstance(item, dict) or item.get('type') != 'user' or item.get('isSidechain') or item.get('isMeta'):
+                    continue
+                if item.get('sessionId', agent['session']) != agent['session']:
+                    raise ValueError('Wrong transcript session')
+                content = (item.get('message') or {}).get('content')
+                if isinstance(content, list) and content and all(isinstance(b, dict) and b.get('type') == 'text' and isinstance(b.get('text'), str) for b in content):
+                    content = '\n'.join(b['text'] for b in content)
+                if not isinstance(content, str):
+                    continue
+                pasted = re.fullmatch(r'\s*<pasted_content id="([A-Za-z0-9_-]{1,64})">\n([\s\S]*)\n</pasted_content id="\1">\s*', content)
+                if pasted:
+                    content = pasted.group(2)
+                candidate_id = item.get('uuid')
+                if not isinstance(candidate_id, str) or str(uuid.UUID(candidate_id)) != candidate_id or len(content.encode()) > 65536:
+                    raise ValueError('Candidate invalid or too large')
+                candidates.append(dict(uuid=candidate_id, text=content, timestamp=item.get('timestamp') if isinstance(item.get('timestamp'), str) else None))
+                break  # Interleaving cannot be bypassed by choosing a later turn.
+            after = os.fstat(stream.fileno())
+            if (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise ValueError('Transcript changed during review')
+        evidence = dict(thread=thread, request_id=row['request_id'], state=row['state'], text=json.loads(row['payload'])['text'], candidates=candidates)
+        binding = json.dumps([dict(row), evidence, info.st_size, info.st_mtime_ns, info.st_ctime_ns, agent['status'], hashlib.sha256(data).hexdigest()], sort_keys=True).encode()
+        import hmac
+        evidence['evidence_token'] = hmac.new(self.evidence_secret, binding, hashlib.sha256).hexdigest()
+        return evidence
+
+    def reconcile_submission(self, payload, agents):
+        required = {'thread', 'request_id', 'evidence_token', 'decision', 'reason'}
+        if not isinstance(payload, dict) or any(not isinstance(v, str) for v in payload.values()) or payload.get('decision') not in ('received', 'close-unresolved'):
+            raise ValueError('Invalid reconciliation')
+        received = payload['decision'] == 'received'
+        if set(payload) != required | ({'candidate_uuid'} if received else set()):
+            raise ValueError('Invalid reconciliation fields')
+        reason = payload['reason']
+        if not isinstance(reason, str) or not reason.strip() or len(reason.encode()) > 2000 or any(ord(c) < 32 for c in reason):
+            raise ValueError('Explicit bounded reason required')
+        with self.lock, self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            agent = next((a for a in agents if a['id'] == payload['thread']), None)
+            if not agent or agent['status'] not in ('idle', 'done'):
+                raise ValueError('Wait for idle before resolving')
+            evidence = self.reconciliation_evidence(payload['thread'], agents, db)
+            if payload['request_id'] != evidence['request_id'] or not isinstance(payload['evidence_token'], str) or not secrets.compare_digest(payload['evidence_token'], evidence['evidence_token']):
+                raise ValueError('Stale evidence; review again')
+            chosen = payload.get('candidate_uuid')
+            if received and chosen not in [c['uuid'] for c in evidence['candidates']]:
+                raise ValueError('Choose the reviewed first receipt')
+            row = db.execute('SELECT * FROM requests WHERE request_id=?', (payload['request_id'],)).fetchone()
+            state = 'acknowledged' if received else 'closed-unresolved'
+            detail = 'User explicitly acknowledged receipt; not automatic observation or completion' if received else 'User closed unresolved delivery without resending; receipt unproven'
+            db.execute('INSERT INTO reconciliation_audit (request_id,thread,old_state,evidence_token,candidate_uuid,decision,reason,timestamp,prompt_hash) VALUES (?,?,?,?,?,?,?,?,?)', (row['request_id'], row['thread'], row['state'], evidence['evidence_token'], chosen, payload['decision'], reason, time.time(), hashlib.sha256(evidence['text'].encode()).hexdigest()))
+            db.execute('UPDATE requests SET state=?,detail=?,observed_uuid=? WHERE request_id=?', (state, detail, chosen, row['request_id']))
+            db.execute("UPDATE queues SET paused=1,reason='Delivery manually resolved; explicit resume required',last_request=? WHERE thread=? OR session_key=?", (row['request_id'], row['thread'], row['session_key']))
+            db.execute('UPDATE queue_items SET state=? WHERE id=?', (state, row['request_id']))
+            return self.public(db.execute('SELECT * FROM requests WHERE request_id=?', (row['request_id'],)).fetchone())
+
     def status(self, thread, session_key=''):
         with self.lock, self.connect() as db:
             row = db.execute("SELECT * FROM requests WHERE thread=? OR ((session_key=? OR session_key='') AND state IN ('submitted','unknown')) ORDER BY (state IN ('submitted','unknown')) DESC, rowid DESC LIMIT 1", (thread, session_key)).fetchone()
             return self.public(self.reconcile(db, row))
 
-    def send(self, payload, agents):
+    def select_model(self, payload, agents):
+        if not isinstance(payload, dict) or set(payload) != {'request_id', 'thread', 'model'}:
+            raise ValueError('Exact model selection required')
+        agent = next((a for a in agents if a['id'] == payload['thread']), None)
+        model = payload['model']
+        if not agent or not isinstance(model, str) or not MODEL_ID.fullmatch(model) or model not in {r['model'] for r in model_catalog(agent)['options']}:
+            raise ValueError('Configured model and live identity required')
+        with self.lock:
+            with self.connect() as db:
+                db.execute("UPDATE queues SET paused=1,reason='Model selection requested; inspect CLI selection before explicitly resuming' WHERE thread=? OR session_key=?", (agent['id'], agent['session']))
+            return self.send({'request_id': payload['request_id'], 'thread': payload['thread'],
+                              'text': '/model ' + model}, agents, _model_selection=True)
+
+    def send(self, payload, agents, *, _model_selection=False):
         if not isinstance(payload, dict):
             raise ValueError('Expected submission object')
+        payload = dict(payload)
+        ids = payload.get('attachment_ids')
+        original_text = payload.get('text')
+        if ids is not None:
+            payload['text'] = self.attachments.prompt(payload.get('thread'), payload.get('text'), ids, agents)
         text = payload.get('text')
         confirmation = CONFIRMED_COMMANDS.get(text) if isinstance(text, str) else None
-        expected = {'request_id', 'thread', 'text'} | ({confirmation} if confirmation else set())
+        expected = {'request_id', 'thread', 'text'} | ({'attachment_ids'} if ids is not None else set()) | ({confirmation} if confirmation else set())
         if set(payload) != expected or (confirmation and payload.get(confirmation) is not True):
             raise ValueError('Exact /clear or /compact requires its own explicit confirmation')
         rid, thread, text = (payload[k] for k in ('request_id', 'thread', 'text'))
@@ -392,8 +576,10 @@ class SubmissionJournal:
         uuid.UUID(rid)
         if not isinstance(thread, str) or not re.fullmatch(r'[a-f0-9]{64}', thread):
             raise ValueError('Invalid thread')
-        if not isinstance(text, str) or not text.strip() or len(text.encode('utf-8')) > 32768 or (text.lstrip().startswith('<') or (text.lstrip().startswith('/') and text not in SAFE_COMMANDS and not confirmation and rename_argument(text) is None)) or any(ord(c) < 32 and c not in '\n\t' or 127 <= ord(c) < 160 for c in text):
+        if not isinstance(text, str) or not text.strip() or len(text.encode('utf-8')) > 32768 or (text.lstrip().startswith('<') or (text.lstrip().startswith('/') and text not in SAFE_COMMANDS and not confirmation and not (_model_selection and text.startswith('/model ') and MODEL_ID.fullmatch(text[7:])) and rename_argument(text) is None)) or any(ord(c) < 32 and c not in '\n\t' or 127 <= ord(c) < 160 for c in text):
             raise ValueError('Use plain text, at most 32 KiB; commands/control input are forbidden')
+        if ids is not None:
+            payload['original_text'] = original_text
         encoded = json.dumps(payload, sort_keys=True)
         digest = hashlib.sha256(encoded.encode()).hexdigest()
         with self.lock, self.connect() as db:
@@ -409,6 +595,7 @@ class SubmissionJournal:
             pending = self.reconcile(db, pending)
             detail = 'Session changed, ended, or not allowed'
             source, info = None, None
+            dispatch_ready = False
             if pending and pending['state'] in ('submitted', 'unknown'):
                 detail = 'Unresolved request blocks this session'
             elif agent and sum(a['session'] == session_key for a in agents) != 1:
@@ -418,17 +605,24 @@ class SubmissionJournal:
                 current = run('--session', agent['server'], 'agent', 'get', agent['pane'])['agent']
                 identity = current.get('agent_session') or {}
                 if current.get('agent') == 'claude' and current.get('pane_id') == agent['pane'] and current.get('terminal_id') == agent['terminal'] and identity.get('kind') == 'id' and identity.get('value') == agent['session'] and current.get('agent_status') in ('idle', 'done'):
-                    source = transcript(agent)
-                    with source.open('rb') as baseline:
-                        info = os.fstat(baseline.fileno())
+                    try:
+                        source = transcript(agent)
+                    except ValueError:
+                        paths = list((Path.home() / '.claude/projects').glob('*/' + agent['session'] + '.jsonl'))
+                        if paths:
+                            raise  # Ambiguous transcripts are not a fresh-session case.
+                    if source is not None:
+                        with source.open('rb') as baseline:
+                            info = os.fstat(baseline.fileno())
+                    dispatch_ready = True
                 else:
                     detail = 'Identity changed or agent not idle/done'
             elif agent:
                 detail = 'Agent is not idle/done'
-            state = 'unknown' if info else 'rejected'
-            db.execute('INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?)', (rid, thread, digest, state, 'Dispatch outcome unknown; never retry' if info else detail, encoded, str(source) if source else None, info.st_dev if info else None, info.st_ino if info else None, info.st_size if info else None, session_key))
+            state = 'unknown' if dispatch_ready else 'rejected'
+            db.execute('INSERT INTO requests (request_id,thread,digest,state,detail,payload,source,dev,inode,offset,observed_uuid,session_key,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?,?)', (rid, thread, digest, state, 'Dispatch outcome unknown; never retry' if dispatch_ready else detail, encoded, str(source) if source else None, info.st_dev if info else None, info.st_ino if info else None, info.st_size if info else None, session_key, time.time()))
             db.commit()  # Durable unknown BEFORE subprocess, even if this process dies next.
-            if info:
+            if dispatch_ready:
                 try:
                     run('--session', agent['server'], 'agent', 'prompt', agent['pane'], text)
                 except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired):
@@ -439,7 +633,7 @@ class SubmissionJournal:
 
 
 class QueueScheduler:
-    """Companion-owned drain; browser requests are not required for progression."""
+    """Harken server-owned drain; browser requests are not required for progression."""
     def __init__(self, journal, discover_agents, interval=2):
         self.journal = journal
         self.discover_agents = discover_agents
@@ -476,7 +670,85 @@ class QueueScheduler:
         self.worker.join()
 
 
-def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
+def public_origin(value):
+    """Accept one unambiguous HTTPS origin, never a URL or proxy header."""
+    error = 'public origin must be https://hostname[:port] with no URL components'
+    try:
+        if not isinstance(value, str) or not value.isascii() or re.search(r'[\s%\\\\]', value):
+            raise ValueError(error)
+        parsed = urlsplit(value)
+        if (parsed.scheme != 'https' or not value.startswith('https://') or not parsed.netloc
+                or parsed.path or parsed.query or parsed.fragment or '?' in value or '#' in value
+                or parsed.username is not None or parsed.password is not None):
+            raise ValueError(error)
+        host = parsed.hostname
+        if not host or parsed.netloc.endswith(':'):
+            raise ValueError(error)
+        try:
+            address = ipaddress.ip_address(host)
+            authority = '[' + address.compressed + ']' if address.version == 6 else str(address)
+        except ValueError:
+            if (len(host) > 253 or not re.fullmatch(r'[A-Za-z0-9.-]+', host)
+                    or all(c.isdigit() or c == '.' for c in host)
+                    or any(not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label) for label in host.split('.'))):
+                raise ValueError(error)
+            authority = host.lower()
+        port = parsed.port
+        # urlsplit tolerates junk after an IPv6 closing bracket; reject it.
+        if ':' in host and not re.fullmatch(r'\[[0-9A-Fa-f:.]+\](?::[0-9]+)?', parsed.netloc):
+            raise ValueError(error)
+        if port is not None and not 1 <= port <= 65535:
+            raise ValueError(error)
+        return 'https://' + authority + (':' + str(port) if port not in (None, 443) else '')
+    except (ValueError, TypeError) as exc:
+        raise argparse.ArgumentTypeError(error) from exc
+
+
+def terminal_qr(url, module):
+    """Render locally using ASCII only; the QR contains the private token URL."""
+    code = module.QRCode(border=4)
+    code.add_data(url)
+    code.make(fit=True)
+    # ASCII avoids terminal-specific block glyphs; scan contrast depends on theme.
+    for row in code.get_matrix():
+        print(''.join('##' if cell else '  ' for cell in row), flush=True)
+
+
+def save_qr_svg(url, module, destination):
+    """Atomically replace a user-owned QR file, keeping token contents private."""
+    code = module.QRCode(border=4, error_correction=module.constants.ERROR_CORRECT_L)
+    code.add_data(url); code.make(fit=True)
+    matrix = code.get_matrix(); size = len(matrix)
+    cells = ''.join(f'M{x},{y}h1v1h-1z' for y, row in enumerate(matrix) for x, cell in enumerate(row) if cell)
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 {size} {size}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="{cells}" fill="black"/></svg>'
+    path = Path(destination)
+    if not path.is_absolute() or path.is_symlink() or path.resolve().is_relative_to(Path.home().resolve()):
+        raise ValueError('--qr-file must be an absolute path outside HOME, not a symlink')
+    if path.exists():
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError('--qr-file must be a user-owned regular file')
+    import tempfile
+    fd, temporary = tempfile.mkstemp(prefix='.harken-qr-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(svg)
+            stream.flush(); os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None, public=None, qr=False, qr_file=None):
+    if public is not None:
+        public = public_origin(public)
+    qr_module = None
+    if qr or qr_file:
+        try:
+            import qrcode as qr_module
+        except ImportError as exc:
+            raise ValueError('--qr requires the optional harken-server[qr] extra') from exc
     journal = SubmissionJournal(state_dir) if enable_send else None
     token = secrets.token_urlsafe(32)
     dictation_slot = threading.BoundedSemaphore(1)
@@ -491,20 +763,25 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()')
+            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'")
             self.end_headers()
             self.wfile.write(body)
 
+        def valid_host(self):
+            # Never derive trust from Host or forwarded headers.
+            return self.headers.get_all('Host', []) in [[host] for host in allowed_hosts]
+
         def do_POST(self):
+            if not self.valid_host():
+                return self.reply(403, {'error': 'Host forbidden'})
             if not secrets.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + token):
                 return self.reply(401, {'error': 'Authentication required'})
             origin = self.headers.get('Origin')
-            if origin and origin != 'http://' + self.headers.get('Host', ''):
+            if (len(self.headers.get_all('Origin', [])) > 1
+                    or (origin is not None and origin not in allowed_origins)
+                    or (origin is None and self.headers.get('Sec-Fetch-Mode') in ('cors', 'same-origin', 'navigate'))):
                 return self.reply(403, {'error': 'Cross-origin submission forbidden'})
-            if origin:
-                parsed_origin = urlsplit(origin)
-                if parsed_origin.hostname not in ('localhost', '127.0.0.1') or parsed_origin.scheme != 'http':
-                    return self.reply(403, {'error': 'Local origin required'})
             if self.headers.get('Sec-Fetch-Site') == 'cross-site':
                 return self.reply(403, {'error': 'Cross-site submission forbidden'})
             if self.path == '/api/dictation':
@@ -525,7 +802,20 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
                     return self.reply(400, {'error': 'Invalid dictation payload (10 MiB audio; vocabulary 1000 bytes / 80 words)'})
                 except (dictation.Unavailable, OSError):
                     return self.reply(503, {'error': 'Transcription unavailable; check host configuration or provider status. No automatic retry.'})
-            if self.path not in ('/api/send', '/api/queue') or not journal:
+            if self.path == '/api/attachments' and journal:
+                try:
+                    length = int(self.headers.get('Content-Length', '0'))
+                    if not 0 < length <= attachments.MAX_BODY or self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type', '').split(';')[0].strip() != 'application/json':
+                        return self.reply(400, {'error': 'Bounded JSON required (5 MiB screenshot)'})
+                    self.connection.settimeout(15)
+                    payload = json.loads(self.rfile.read(length))
+                    agents = [a for a in discover() if discover_all or a['session'] in allowed]
+                    return self.reply(200, journal.attachments.upload(payload, agents))
+                except (ValueError, UnicodeError) as exc:
+                    return self.reply(400, {'error': str(exc)})
+                except (OSError, sqlite3.Error, RuntimeError):
+                    return self.reply(503, {'error': 'Screenshot storage unavailable; nothing sent'})
+            if self.path not in ('/api/send', '/api/queue', '/api/reconcile', '/api/model') or not journal:
                 return self.reply(403, {'error': 'Sending disabled'})
             try:
                 length = int(self.headers.get('Content-Length', '0'))
@@ -534,6 +824,10 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
                 self.connection.settimeout(10)
                 payload = json.loads(self.rfile.read(length))
                 agents = [a for a in discover() if discover_all or a['session'] in allowed]
+                if self.path == '/api/model':
+                    return self.reply(200, {'submission': journal.select_model(payload, agents)})
+                if self.path == '/api/reconcile':
+                    return self.reply(200, {'submission': journal.reconcile_submission(payload, agents)})
                 if self.path == '/api/queue':
                     return self.reply(200, {'queue': journal.queue_action(payload, agents)})
                 return self.reply(200, {'submission': journal.send(payload, agents)})
@@ -543,6 +837,8 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
                 return self.reply(503, {'error': 'Submission unavailable; inspect status, do not resend'})
 
         def do_GET(self):
+            if not self.valid_host():
+                return self.reply(403, {'error': 'Host forbidden'})
             parsed = urlsplit(self.path)
             if parsed.path.startswith('/api/'):
                 if not secrets.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + token):
@@ -550,11 +846,24 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
                 if parsed.path == '/api/dictation/providers' and not parsed.query:
                     return self.reply(200, dictation.providers())
                 if parsed.path == '/api/health':
-                    return self.reply(200, {'status': 'ok', 'mode': 'read-only', 'capabilities': {'send_enabled': bool(journal), 'submission_mode': 'coordinated' if journal else 'disabled'}})
+                    return self.reply(200, {'status': 'ok', 'mode': 'read-only', 'server_version': '0.2.0', 'protocol_version': 1, 'capabilities': {'send_enabled': bool(journal), 'submission_mode': 'coordinated' if journal else 'disabled'}})
                 try:
                     agents = [a for a in discover() if discover_all or a['session'] in allowed]
                     if parsed.path == '/api/threads':
-                        return self.reply(200, {'send_enabled': bool(journal), 'queue_enabled': bool(journal), 'threads': [{k: v for k, v in a.items() if k not in ('session', 'terminal')} for a in agents]})
+                        return self.reply(200, {'send_enabled': bool(journal), 'queue_enabled': bool(journal), 'attachments_enabled': bool(journal) and attachments.enabled(), 'threads': [{k: v for k, v in a.items() if k not in ('session', 'terminal')} for a in agents]})
+                    if parsed.path == '/api/models':
+                        query = parse_qs(parsed.query)
+                        if set(query) != {'thread'} or len(query['thread']) != 1:
+                            raise ValueError('Exact thread required')
+                        agent = next((a for a in agents if a['id'] == query['thread'][0]), None)
+                        if not agent:
+                            return self.reply(404, {'error': 'Session ended, changed, or not allowed'})
+                        return self.reply(200, model_catalog(agent))
+                    if parsed.path == '/api/reconciliation':
+                        query = parse_qs(parsed.query)
+                        if set(query) != {'thread'} or len(query['thread']) != 1 or not journal:
+                            raise ValueError('Exact thread required')
+                        return self.reply(200, {'evidence': journal.reconciliation_evidence(query['thread'][0], agents)})
                     if parsed.path == '/api/queue':
                         key = parse_qs(parsed.query).get('thread', [''])[0]
                         if not re.fullmatch('[a-f0-9]{64}', key) or not journal:
@@ -571,8 +880,10 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
                         if not agent:
                             return self.reply(404, {'error': 'Session ended, changed, or not allowed'})
                         paths = list((Path.home() / '.claude/projects').glob('*/' + agent['session'] + '.jsonl'))
+                        if not paths:
+                            return self.reply(200, {'messages': [], 'model': None, 'model_source': None, 'activity': None, 'bounded': False, 'notice': '', 'transcript_pending': True})
                         if len(paths) != 1:
-                            return self.reply(409, {'error': 'Transcript unavailable or ambiguous'})
+                            return self.reply(409, {'error': 'Transcript ambiguous'})
                         return self.reply(200, recent(paths[0]))
                     return self.reply(404, {'error': 'Unknown endpoint'})
                 except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.TimeoutExpired):
@@ -587,10 +898,30 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
             if parsed.path not in files:
                 return self.reply(404, {'error': 'Not found'})
             name, kind = files[parsed.path]
-            return self.reply(200, (ROOT / 'ui' / name).read_bytes(), kind)
+            try:
+                content = (ROOT / 'ui' / name).read_bytes()
+            except OSError:
+                return self.reply(503, {'error': 'Installed UI files unavailable. Restart Harken server after upgrading; reinstall the wheel if this persists.'})
+            return self.reply(200, content, kind)
 
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
-    print(f'Harken companion: http://127.0.0.1:{server.server_port}/#token={token}', flush=True)
+    allowed_hosts = {f'127.0.0.1:{server.server_port}', f'localhost:{server.server_port}'}
+    allowed_origins = {'http://' + host for host in allowed_hosts}
+    if public:
+        allowed_hosts.add(urlsplit(public).netloc)
+        allowed_origins.add(public)
+    origin = public or f'http://127.0.0.1:{server.server_port}'
+    private_url = f'{origin}/#token={token}'
+    print(f'Harken server: {private_url}', flush=True)
+    if qr_file:
+        try:
+            save_qr_svg(private_url, qr_module, qr_file)
+        except (OSError, ValueError):
+            server.server_close()
+            raise ValueError('Cannot write private QR file; choose a user-owned regular file path outside HOME') from None
+        print('Private QR image saved to: ' + str(qr_file), flush=True)
+    elif qr_module:
+        terminal_qr(private_url, qr_module)
     print(('Discovery enabled for this user: select a thread to read its transcript.' if discover_all else 'Only explicitly allowed sessions are exposed.') + (' Coordinated sending enabled: NOT fully safe; no atomic identity/draft guard. Avoid terminal typing and other controllers.' if journal else ' Sending is disabled.'), flush=True)
     scheduler = QueueScheduler(journal, lambda: [a for a in discover() if discover_all or a['session'] in allowed]) if journal else None
     try:
@@ -607,19 +938,25 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--version', action='version', version='harken-server 0.1.0')
+    parser.add_argument('--version', action='version', version='harken-server 0.2.0')
     parser.add_argument('--port', type=int, default=4317)
+    parser.add_argument('--public-origin', type=public_origin, help='Explicit HTTPS browser origin behind a VPN-only reverse proxy; Harken server remains on loopback')
     access = parser.add_mutually_exclusive_group(required=True)
     access.add_argument('--allow-session', action='append', default=[], help='Exact Claude session UUID; repeat to allow more')
     access.add_argument('--discover', action='store_true', help='Authorize discovery and selected-thread reading for this user\'s live Herdr Claude sessions')
     parser.add_argument('--enable-send', action='store_true', help='Opt into coordinated live submission (not fully safe)')
     parser.add_argument('--state-dir', help='Durable private directory outside HOME; required for sending')
+    parser.add_argument('--qr', action='store_true', help='Print a private URL QR (localhost for SSH forwarding, or --public-origin; requires qr extra)')
+    parser.add_argument('--qr-file', help='Save/replace a private QR SVG at an absolute path outside HOME, instead of terminal QR')
     args = parser.parse_args()
     if args.enable_send and not args.state_dir:
         parser.error('--enable-send requires --state-dir on durable storage outside HOME')
     if any(not re.fullmatch(r'[a-f0-9-]{36}', s) for s in args.allow_session):
         parser.error('Invalid session UUID')
-    serve(args.port, set(args.allow_session), args.discover, args.enable_send, args.state_dir)
+    try:
+        serve(args.port, set(args.allow_session), args.discover, args.enable_send, args.state_dir, args.public_origin, args.qr, args.qr_file)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 if __name__ == '__main__':

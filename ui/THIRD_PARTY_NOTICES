@@ -13,6 +13,14 @@ that compact neutral visual language, not copied Tailwind or a drop-in React
 component. No upstream provider runtime, model catalog, or refresh behavior is
 included. Harken displays only verified attached-session metadata.
 
+The Claude starburst inline SVG in ui/app.js is copied unchanged in shape and
+color (#D97757) from apps/marketing/public/harnesses/claude-ai-icon.svg at
+the pinned revision above (viewBox 0 0 256 257). Only display size and
+accessibility/data attributes are adapted. It identifies attached Claude
+sessions only, not the Harken product or favicon. Claude and its mark belong
+to Anthropic; this use does not imply endorsement. The upstream repository
+is MIT-licensed as reproduced below; trademark rights are not granted by MIT.
+
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.

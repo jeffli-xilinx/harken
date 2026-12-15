@@ -7,13 +7,17 @@ Mod means Ctrl on Windows/Linux and Cmd on macOS.
 
 | Action | Shortcut |
 | --- | --- |
+| Open thread switcher (browser and desktop) | Mod+Shift+K |
+| Open thread switcher (desktop only) | Mod+K |
+| Navigate / choose in thread switcher | Up/Down / Enter |
+| Cancel thread switcher and restore focus | Escape or backdrop click |
 | Open/close model picker | Mod+Shift+M |
 | Step providers inside picker | Mod+Shift+Up/Down |
 | Focus provider rail / return to picker search | Left / Right |
 | Move through provider buttons | Up/Down |
 | Inspect focused provider | Enter or Space |
 | Close picker and restore trigger focus | Escape |
-| Jump to first nine visible threads, desktop only | Mod+1 through Mod+9 |
+| Jump to first nine visible threads | Mod+1 through Mod+9; Alt+1 through Alt+9 fallback |
 | Send in default Enter mode | Enter |
 | Insert newline | Shift+Enter |
 | Send in configurable Mod+Enter mode | Mod+Enter |
@@ -22,6 +26,14 @@ Mod means Ctrl on Windows/Linux and Cmd on macOS.
 
 Use the Send shortcut setting in the header to choose Enter or Mod+Enter; it is saved per browser/app profile. Keyboard send uses the same enabled-state, consent, idle, and delivery checks as clicking Send. Held Enter and IME composition do not submit. Plain Enter inserts a newline in Mod+Enter mode.
 
-T3's queue/steer, send-and-next, new-thread launch, effort, permissions, workspace/branch, interrupt, and application settings shortcuts are not implemented because their actions are unsupported. Escape does not interrupt live work. Mod+Enter is not silently mapped to ordinary Send in default Enter mode because T3 gives it other semantics. Browser-reserved Mod+1..9 and Ctrl+Tab remain browser controls. Browser Find remains native; Harken does not claim T3's full-history search.
+T3's queue/steer, send-and-next, new-thread launch, effort, permissions, workspace/branch, interrupt, and application settings shortcuts are not implemented because their actions are unsupported. Escape does not interrupt live work. Mod+Enter is not silently mapped to ordinary Send in default Enter mode because T3 gives it other semantics. Harken handles Mod+1..9 when the client delivers the event, but Chrome/Safari may reserve it for browser tabs. Use Alt+1..9 if intercepted, or the desktop app. Ctrl+Tab remains a browser control. Browser Find remains native; Harken does not claim T3's full-history search.
+
+The search icon beside Settings also opens the thread switcher. It searches titles, projects, and servers from the currently rendered sidebar (including sidebar filters). Numbers are frozen at opening, so polling cannot change what a number selects. A digits-only query selects only that exact sidebar number, including numbers above 9; zero and out-of-range numbers have no results, even if titles contain those digits. Use text to search digit-bearing titles. A disappeared identity is never replaced silently; close and reopen to refresh. Opening/canceling does not stop hands-free; choosing uses normal thread selection.
+
+Unlike T3's Mod+K binding, browser Harken deliberately leaves Mod+K native because Chrome reserves it for the address/search bar. Desktop supports both Mod+K and Mod+Shift+K. Shortcuts work only when delivered by the browser/OS; use the search icon otherwise. Other open dialogs are not hijacked.
+
+Reorder threads with the narrow drag handle at the left of each row, or open its `...` menu and choose Move up / Move down. The menu works with touch, Enter/Space, arrow keys, and Escape; touch users can use these explicit moves instead of dragging. Dragging uses a movement threshold and captures only the handle, leaving ordinary row scrolling alone. Polls do not rebuild the sidebar while a drag or menu is active. If the filter, selected thread, host, or visible identities change during a move, the move is canceled rather than reinterpreted.
+
+Order is saved in this browser/app profile for each browser host (including port) or connected desktop SSH target. Newly discovered threads append; temporarily absent IDs retain their saved position. Filtered moves reorder only visible slots, leaving hidden threads in place. Sidebar numbers and Mod/Alt+1..9 follow visual order; an already-open switcher keeps its frozen number mapping. Storage-blocked profiles keep order only until reload.
 
 The existing slash shortcut for sidebar search remains as a Harken convenience. This is parity for supported operations, not a claim of complete T3 keyboard support.

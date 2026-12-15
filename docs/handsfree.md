@@ -3,7 +3,7 @@
 Open Voice settings and results, select a configured local transcription provider,
 then click Start hands-free. Browser microphone permission requires this click.
 Cloud providers remain available for manual dictation only: a continuous loop could
-otherwise make repeated paid calls. Local audio still travels to the companion host.
+otherwise make repeated paid calls. Local audio still travels to the Harken server host.
 No transcript rewriting or additional model service is used.
 
 Utterances append to the selected draft. Review the visible draft before saying
