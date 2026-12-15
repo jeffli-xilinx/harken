@@ -1,6 +1,6 @@
 [package]
 name = "harken"
-version = "0.2.0"
+version = "0.2.1"
 description = "Voice-first desktop client for Harken server"
 authors = []
 edition = "2021"

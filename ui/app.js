@@ -42,9 +42,56 @@ settingsDialog.addEventListener('click', event => {
   if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) settingsDialog.close();
 });
 const desktop = Boolean(window.__TAURI__?.core?.invoke);
-const invoke = (command, args) => window.__TAURI__.core.invoke(command, args);
+const invoke = (command, args) => {
+  if (!['app_info', 'connect', 'disconnect', 'get_json'].includes(command) && (!compatibilityChecked || compatibilityError)) return Promise.reject(new Error(compatibilityError || 'Verify matching Harken versions first.'));
+  return window.__TAURI__.core.invoke(command, args);
+};
 let desktopConnected = false, connectedTarget = '';
 let connectionGeneration = 0;
+// Release identity of these bundled UI assets; checked against package metadata in tests.
+const UI_VERSION = '0.2.1', PROTOCOL_VERSION = 1;
+let compatibilityChecked = false, compatibilityError = '';
+function mutationFetch(...args) {
+  if (!compatibilityChecked || compatibilityError) return Promise.reject(new Error(compatibilityError || 'Verify matching Harken versions first.'));
+  return fetch(...args);
+}
+const about = document.createElement('section');
+about.setAttribute('aria-labelledby', 'about-title');
+about.innerHTML = '<h3 id="about-title">About Harken PREVIEW</h3><p id="about-ui"></p><p id="about-desktop"></p><p id="about-server">Server: not connected</p><p id="about-compatibility" role="status"></p>';
+document.querySelector('.settings-body').append(about);
+$('about-ui').textContent = `Web UI: ${UI_VERSION} / protocol ${PROTOCOL_VERSION}`;
+$('about-desktop').hidden = !desktop;
+let desktopVersionError = '';
+const desktopInfoReady = desktop ? loadDesktopInfo() : Promise.resolve();
+async function loadDesktopInfo() {
+  $('about-desktop').textContent = 'Desktop: checking local version...';
+  return invoke('app_info').then(info => {
+    $('about-desktop').textContent = `Desktop: ${info.version} / protocol ${info.protocol_version}`;
+    if (info.version !== UI_VERSION || info.protocol_version !== PROTOCOL_VERSION) {
+      compatibilityError = `Harken PREVIEW version mismatch: Web UI ${UI_VERSION} / protocol ${PROTOCOL_VERSION}; Desktop ${info.version} / protocol ${info.protocol_version}. Install matching client/server previews.`;
+      desktopVersionError = compatibilityError;
+      $('about-compatibility').textContent = compatibilityError;
+      $('notice').textContent = compatibilityError;
+    }
+  }).catch(() => { $('about-desktop').textContent = 'Desktop: unknown (legacy client)'; });
+}
+async function checkCompatibility() {
+  await desktopInfoReady;
+  if (desktopVersionError) throw new Error(desktopVersionError);
+  if (compatibilityChecked) {
+    if (compatibilityError) throw new Error(compatibilityError);
+    return;
+  }
+  const health = await api('/api/health');
+  const version = typeof health.server_version === 'string' ? health.server_version : 'unknown (legacy server)';
+  const protocol = health.protocol_version ?? 'unknown (legacy)';
+  $('about-server').textContent = `Server: ${version} / protocol ${protocol}`;
+  compatibilityError = version !== UI_VERSION || protocol !== PROTOCOL_VERSION
+    ? `Harken PREVIEW version mismatch: Web UI ${UI_VERSION} / protocol ${PROTOCOL_VERSION}; server ${version} / protocol ${protocol}. Install matching client/server previews and reload. Sending and model changes are disabled.` : '';
+  compatibilityChecked = true;
+  $('about-compatibility').textContent = compatibilityError || 'Matching preview versions and protocol.';
+  if (compatibilityError) throw new Error(compatibilityError);
+}
 let token = desktop ? '' : new URLSearchParams(location.hash.slice(1)).get('token') || '';
 // Keep authentication only for this tab's lifetime, including page refreshes.
 try {
@@ -183,7 +230,7 @@ async function prepareScreenshot(id, generation, text) {
     const payload = {thread:id, upload_id:shot.upload_id, mime:shot.file.type, data_base64:data};
     let result;
     if (desktop) result = await invoke('upload_attachment', {payload});
-    else { const response = await fetch('/api/attachments', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:AbortSignal.timeout(30000)}); result = await response.json(); if (!response.ok) throw new Error(result.error || 'Screenshot rejected'); }
+    else { const response = await mutationFetch('/api/attachments', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:AbortSignal.timeout(30000)}); result = await response.json(); if (!response.ok) throw new Error(result.error || 'Screenshot rejected'); }
     if (result.attachment_id !== shot.upload_id) throw new Error('Invalid screenshot acknowledgement');
     shot.attachment_id = result.attachment_id;
   }
@@ -213,7 +260,7 @@ async function queueAction(action, extra = {}) {
     let data;
     if (desktop) data = await invoke('queue_action', {payload});
     else {
-      const response = await fetch('/api/queue', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:AbortSignal.timeout(20000)});
+      const response = await mutationFetch('/api/queue', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:AbortSignal.timeout(20000)});
       data = await response.json(); if (!response.ok) throw new Error(data.error);
     }
     if (generation !== connectionGeneration) return;
@@ -358,7 +405,7 @@ async function resolveReceipt(decision, event) {
   try {
     let result;
     if (desktop) result = await invoke('reconcile_submission', {payload});
-    else { const response = await fetch('/api/reconcile', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload)}); if (!response.ok) throw new Error('Rejected'); result = await response.json(); }
+    else { const response = await mutationFetch('/api/reconcile', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload)}); if (!response.ok) throw new Error('Rejected'); result = await response.json(); }
     const local = submissions.get(evidence.thread) || saved('submission', evidence.thread) || {};
     const record = {...local, text:evidence.text, ...result.submission}; submissions.set(evidence.thread, record); save('submission', evidence.thread, record);
     // Preserve the original draft. composer disarms unchanged manually resolved text.
@@ -489,7 +536,7 @@ async function submitPrompt(confirmedAction = false) {
     let data;
     if (desktop) data = await invoke('send_prompt', {thread:id, requestId:request.request_id, text, ...(attachmentIds.length ? {attachmentIds} : {}), ...(confirmedAction ? (text === '/compact' ? {confirmedCompact:true} : {confirmedClear:true}) : {})});
     else {
-      const response = await fetch('/api/send', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(request), signal:AbortSignal.timeout(20000)});
+      const response = await mutationFetch('/api/send', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(request), signal:AbortSignal.timeout(20000)});
       data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Delivery unknown');
     }
@@ -528,7 +575,7 @@ async function selectModel(model) {
     let data;
     if (desktop) data = await invoke('model_select', {thread:id, requestId:request.request_id, model});
     else {
-      const response = await fetch('/api/model', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(request), signal:AbortSignal.timeout(20000)});
+      const response = await mutationFetch('/api/model', {method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(request), signal:AbortSignal.timeout(20000)});
       data = await response.json(); if (!response.ok) throw new Error(data.error || 'Model change not confirmed');
     }
     if (generation !== connectionGeneration) return;
@@ -1089,6 +1136,7 @@ async function refresh() {
   if (busy || (desktop && !desktopConnected)) return;
   busy = true;
   try {
+    await checkCompatibility();
     const listing = await api('/api/threads');
     const previousThreads = new Map(threads.map(t => [t.id, t]));
     threads = listing.threads.map(t => ({...t, model: previousThreads.get(t.id)?.model || t.model, model_notice: previousThreads.get(t.id)?.model_notice || t.model_notice}));
@@ -1199,6 +1247,7 @@ async function refresh() {
   } catch (error) {
     if (handsfree) stopHandsfree();
     if (selected && queueEnabled && !queues.get(selected)?.continue_when_disconnected) save('queueDisconnected', selected, true);
+    sendEnabled = false; queueEnabled = false; attachmentsEnabled = false;
     statusReady.clear(); composer();
     if (desktop && !desktopConnected) return;
     const failure = String(error.message || error);
@@ -1229,6 +1278,9 @@ $('cli-filter').addEventListener('change', () => {
 $('search').addEventListener('input', navigation);
 window.addEventListener('focus', refresh);
 function clearConnectionView() {
+  compatibilityChecked = false; compatibilityError = '';
+  $('about-server').textContent = 'Server: not connected';
+  $('about-compatibility').textContent = '';
   stopHandsfree(); stopSpeech(false); dictProviders = []; $('dict-provider').replaceChildren();
   for (const shot of screenshotDrafts.values()) URL.revokeObjectURL(shot.url);
   screenshotDrafts.clear(); attachmentsEnabled = false;
@@ -1248,6 +1300,8 @@ if (desktop) {
     $('server-token').value = '';
     try {
       const target = $('ssh-target').value.trim();
+      await desktopInfoReady;
+      if (desktopVersionError) throw new Error(desktopVersionError);
       await invoke('connect', {target, token: secret});
       connectedTarget = target;
       desktopConnected = true; $('notice').textContent = 'Connected to existing Harken server.';
@@ -1495,7 +1549,7 @@ async function dictTranscribe(compare, autoAppend = false) {
       let result;
       if (desktop) result = await invoke('dictation_transcribe', {payload});
       else {
-        const response = await fetch('/api/dictation', {method:'POST', signal:controller.signal, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        const response = await mutationFetch('/api/dictation', {method:'POST', signal:controller.signal, headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(payload)});
         result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Transcription failed. No retry.');
       }

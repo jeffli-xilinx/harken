@@ -29,6 +29,7 @@ const fixtures = [
     const errors=[], requests=[];
     page.on('pageerror', e=>errors.push(e.message));
     await page.route('**/api/**', async route => {
+      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.1',protocol_version:1}});
       const request = route.request(); requests.push({url:request.url(),method:request.method(),auth:request.headers().authorization});
       assert.equal(request.method(),'GET'); assert.equal(request.headers().authorization,'Bearer fixture-token');
       const url = new URL(request.url());
@@ -185,6 +186,8 @@ const fixtures = [
       window.desktopCalls=[];
       window.__TAURI__={core:{invoke:async(command,args)=>{
         window.desktopCalls.push({command,args});
+        if(command==='app_info') return {version:'0.2.1',protocol_version:1};
+        if(command==='get_json' && args.path==='/api/health') return {server_version:'0.2.1',protocol_version:1};
         if(command==='get_json') return args.path==='/api/threads' ? {threads:fixtures} : {notice:'Read-only desktop fixture',messages:[{role:'assistant',text:'Desktop connection verified.'}]};
         if(!['connect','disconnect'].includes(command)) throw Error('Unexpected command');
       }}};
@@ -196,7 +199,7 @@ const fixtures = [
     assert.equal(await desktopPage.locator('#server-token').inputValue(),'');
     await desktopPage.screenshot({path:path.join(output,'t3-desktop.png')});
     await desktopPage.locator('#disconnect-button').click(); assert.equal(await desktopPage.locator('article').count(),0);
-    const calls=await desktopPage.evaluate(()=>window.desktopCalls); assert.ok(calls.every(call=>['connect','disconnect','get_json'].includes(call.command)));
+    const calls=await desktopPage.evaluate(()=>window.desktopCalls); assert.ok(calls.every(call=>['app_info','connect','disconnect','get_json'].includes(call.command)));
     console.log('PASS: picker search/lock/unknown/Escape/outside/focus polling, filters, thread switch, no send, width/auth refresh, mobile, desktop connect/disconnect. Read-only mocked requests:',requests.length);
   } finally {if(browser) await browser.close(); await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

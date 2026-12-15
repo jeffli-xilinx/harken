@@ -98,6 +98,12 @@ The name reflects listening closely, especially understanding the user's speech 
 - The Herdr pane must retain the full session history across terminal and phone use; the phone's limited recent-history view must not limit what appears in the pane.
 - Whether and how to retrieve older history on demand on the phone remains to be specified.
 
+### R8a. Visible versions and compatibility
+
+- Show web UI, native client when applicable, server, and protocol versions in Settings/About without consuming permanent phone screen space.
+- Detect legacy/mismatched server metadata and report actual/unknown versions plus an actionable install/restart instruction. Do not reduce a version mismatch to a generic connection timeout.
+- Fail closed for incompatible preview combinations; no mutation or queued action should be initiated by an incompatible client. Preserve the distinction between version failure, authentication failure, and SSH failure.
+
 ### R8. Windows-first delivery and hosted Apple builds
 
 - Get an app working on Windows 11 first to validate core functionality before moving to iPhone.

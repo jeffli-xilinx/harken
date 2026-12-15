@@ -125,7 +125,7 @@ fn start(connection: &mut Connection) -> Result<(), String> {
 }
 
 fn route(path: &str) -> Result<(), String> {
-    if path == "/api/threads" || path == "/api/dictation/providers" {
+    if path == "/api/health" || path == "/api/threads" || path == "/api/dictation/providers" {
         return Ok(());
     }
     if let Some(query) = path.strip_prefix("/api/messages?").or_else(|| path.strip_prefix("/api/submission?")).or_else(|| path.strip_prefix("/api/queue?")).or_else(|| path.strip_prefix("/api/reconciliation?")).or_else(|| path.strip_prefix("/api/models?")) {
@@ -167,6 +167,19 @@ async fn request(connection: &Connection, path: &str) -> Result<Value, String> {
         .await
         .map_err(|_| "Invalid Harken server response.".into())
 }
+const PROTOCOL_VERSION: u64 = 1;
+#[tauri::command]
+fn app_info() -> Value {
+    serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "protocol_version": PROTOCOL_VERSION})
+}
+fn validate_health(value: &Value) -> Result<(), String> {
+    let version = value["server_version"].as_str().unwrap_or("unknown (legacy server)");
+    let protocol = value["protocol_version"].as_u64();
+    if version != env!("CARGO_PKG_VERSION") || protocol != Some(PROTOCOL_VERSION) {
+        return Err(format!("Harken PREVIEW version mismatch: Desktop {} / protocol {}; server {} / protocol {}. Install matching client/server previews.", env!("CARGO_PKG_VERSION"), PROTOCOL_VERSION, version, protocol.map(|p| p.to_string()).unwrap_or_else(|| "unknown (legacy server)".into())));
+    }
+    Ok(())
+}
 async fn ready(connection: &mut Connection) -> Result<(), String> {
     match tokio::time::timeout(Duration::from_secs(15), wait_ready(connection)).await {
         Ok(result) => result,
@@ -192,9 +205,9 @@ async fn wait_ready(connection: &mut Connection) -> Result<(), String> {
         }
         match request(connection, "/api/health").await {
             Ok(value) if value["status"] == "ok" && value["mode"] == "read-only" => {
-                if value["protocol_version"].as_u64() != Some(1) {
+                if let Err(error) = validate_health(&value) {
                     connection.stop();
-                    return Err("Incompatible Harken server protocol. Install the matching client/server preview.".into());
+                    return Err(error);
                 }
                 return Ok(());
             }
@@ -433,7 +446,7 @@ async fn upload_attachment(payload: Value, state: tauri::State<'_, Backend>) -> 
 fn main() {
     tauri::Builder::default()
         .manage(Backend::default())
-        .invoke_handler(tauri::generate_handler![connect, disconnect, get_json, send_prompt, model_select, reconcile_submission, queue_action, dictation_transcribe, upload_attachment])
+        .invoke_handler(tauri::generate_handler![app_info, connect, disconnect, get_json, send_prompt, model_select, reconcile_submission, queue_action, dictation_transcribe, upload_attachment])
         .build(tauri::generate_context!())
         .expect("Cannot initialize Harken")
         .run(|app, event| {
@@ -449,6 +462,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_versions_must_match() {
+        assert!(validate_health(&serde_json::json!({"server_version":env!("CARGO_PKG_VERSION"), "protocol_version":1})).is_ok());
+        for value in [serde_json::json!({}), serde_json::json!({"server_version":"0.1.0", "protocol_version":1}), serde_json::json!({"server_version":env!("CARGO_PKG_VERSION"), "protocol_version":2})] {
+            let error = validate_health(&value).unwrap_err();
+            assert!(error.contains(env!("CARGO_PKG_VERSION")));
+            assert!(error.contains("Install matching"));
+        }
+        assert!(route("/api/health").is_ok());
+        assert_eq!(app_info()["version"], env!("CARGO_PKG_VERSION"));
+    }
     #[test]
     fn targets_are_not_options() {
         for target in [

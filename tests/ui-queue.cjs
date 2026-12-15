@@ -18,6 +18,7 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
     const queue={continue_when_disconnected:true,paused:true,reason:'Recovered; resume required',items:[]};
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/api/**', async route => {
+      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.1',protocol_version:1}});
       const req=route.request(), url=new URL(req.url()); let data;
       if (req.method()==='POST') {
         assert.equal(url.pathname,'/api/queue');

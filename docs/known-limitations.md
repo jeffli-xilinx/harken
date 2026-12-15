@@ -2,6 +2,7 @@
 
 Harken is a prototype, not a security boundary between users or a replacement for the original terminal.
 
+- Settings > About shows the bundled Web UI, compiled Desktop (when present), and connected server versions and protocol. PREVIEW requires exact client/server release versions and protocol 1, including patch versions. Legacy servers without health metadata are labeled unknown, not assumed compatible. Install matching previews and reload/reconnect on mismatch. The browser checks health once per connection/page load; reload after replacing a running server. A blocked client does not pause previously authorized background server queues.
 - Supported discovery depends on compatible Herdr metadata and existing supported sessions. Arbitrary terminal agents and other CLIs are not interchangeable.
 - The browser polls saved messages; it does not stream tokens. Recent history is bounded and may omit older messages, tool output, sidechains, or internal records. Compaction and lifecycle compatibility need more coverage.
 - Sending is opt-in and coordinated, not atomic concurrent control. Identity checks cannot eliminate the race with another controller. Never drive the same pane concurrently.
