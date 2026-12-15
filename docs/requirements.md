@@ -37,10 +37,31 @@ The name reflects listening closely, especially understanding the user's speech 
 - Reduce the effort of turning spoken intent into a correct prompt.
 - Do not claim perfect transcription: the user has not found any existing tool that transcribes their prompts with 100% accuracy.
 
+### R3a. API dictation evaluation
+
+- Paid speech APIs are acceptable; provide a provider abstraction rather than require only local models.
+- Support a free local inference option before requiring cloud API keys. Initial CPU baseline is faster-whisper with a predownloaded Whisper English model; assess actual accent/technical-term accuracy before selecting a production default.
+- Also support comparing OpenAI transcription and Deepgram using the same consented recordings, with optional vocabulary hints on/off.
+- Explicitly show when transcription uploads audio and vocabulary to a paid provider. Keys stay in the companion/native backend, never browser JavaScript or browser storage.
+- Use T3-style composer-integrated dictation: mic toggle, visible recording/transcribing state, elapsed recording time, Mod+Shift+D toggle, and Escape to discard recording. Keep provider/vocabulary/comparison settings out of the primary composer flow.
+- After informed provider consent, stopping dictation transcribes and fills the captured thread's draft; it must never automatically submit or queue an agent prompt. If the selected session changed, retain a reviewable result instead of inserting into the wrong thread.
+- Keep recordings/results reviewable and advanced same-clip comparisons available; cloud-paid calls remain explicit and disclosed.
+- Initial trial uses user-entered vocabulary only, not automatic upload of session history or project files. Adaptive vocabulary/correction learning remains subsequent work.
+- No implementation tests should send real audio to providers or incur transcription charges without a deliberate user action.
+
 ### R4. Voice output
 
 - Include read-back of agent responses.
-- Manual versus automatic playback, voice selection, and playback controls remain to be specified.
+- Provide per-response read-aloud, global Stop, and optional automatic reading of newly completed assistant text; skip code/tool logs by default and never read historical messages on enable/load.
+- Prefer local browser voices and expose unavailable voice support explicitly. Do not silently route response text to cloud TTS.
+
+### R4a. Opt-in hands-free loop
+
+- Browser-session opt-in enables local-provider voice-activity detection, automatic utterance transcription into drafts, and exact voice commands: 'send it', 'discard', and 'stop listening'.
+- Silence alone ends recording, not agent submission. Only an exact recognized send command may submit the captured same-thread ordinary draft through existing sending/queue safeguards.
+- Pause microphone listening during read-back and resume only while the same hands-free session/thread is still active. Stop/Escape must prevent late callbacks from restarting capture or submitting.
+- Do not voice-automate approvals, slash commands, model changes, or context management. Initial continuous mode uses local STT only to avoid surprise repeated paid calls.
+- Speech recognition remains fallible; label the mode and current listening/transcribing/speaking state. Do not claim reliable background or locked-phone operation.
 
 ### R5. Remote access
 
@@ -91,6 +112,28 @@ The name reflects listening closely, especially understanding the user's speech 
 - Require explicit companion opt-in; read-only remains available. Preserve exact session identity checks, busy/blocked rejection, durable request deduplication, and no automatic resend on uncertainty.
 - Do not interpret this approval as permission for the implementation agent to inject arbitrary test prompts into live sessions, approve tools, change models, interrupt work, or bypass permission prompts.
 
+### R10b. Explicit session clear
+
+- Support exact `/clear` for an attached live Claude session through coordinated mode.
+- Require explicit per-action confirmation explaining that the agent's current context will be cleared. Enter alone must not both propose and confirm the operation.
+- Do not delete transcript files or Harken's durable submission journal. Preserve historical records where the underlying CLI does so; clearing context is not deleting history.
+- If `/clear` changes conversation identity, mark the old attachment stale and require explicit selection of the discovered new identity. Do not silently retarget drafts or replay commands.
+
+### R10c. Explicit context compaction
+
+- Support exact argument-free `/compact` in coordinated mode with a separate per-action confirmation explaining context compression.
+- Preserve transcript files and submission history. Receipt is not completion; compaction can take time, and the UI must not claim success solely from command delivery.
+- Editing the command, canceling, or changing threads invalidates confirmation. Do not automatically retry an uncertain compaction command.
+
+### R10d. Future-turn prompt queue
+
+- Provide a persistent per-thread FIFO queue for ordinary prompts, with compact T3-like cards above the composer and Edit, Remove, Send next, Pause, and Resume controls.
+- Enter while a session is busy queues a future turn; it must not steer or interrupt the running turn.
+- Automatically dispatch only to the pinned same session when idle and prior delivery is confirmed. Pause for approval/blocked state, connection loss, uncertain delivery, or changed identity.
+- Exclude slash commands from the queue; context/session-changing commands remain explicit actions.
+- Store queue state in the companion's existing private scratch-backed journal. Recover queues paused after companion restart until explicit Resume.
+- Preserve durable at-most-once dispatch accounting and existing coordinated-control warnings; queueing does not remove underlying terminal draft/input races.
+
 ### R10. Selectable CLI and model
 
 - Support selectable coding CLIs, including Claude Code and Codex, with an extensible provider/adapter boundary for others.
@@ -98,7 +141,11 @@ The name reflects listening closely, especially understanding the user's speech 
 - Populate model choices from the selected CLI's supported/configured capabilities where available; do not assume every CLI supports every model or hard-code a universal model list.
 - For an attached running session, display its actual CLI and current model when verifiable. Show unknown/unavailable explicitly rather than a guessed default.
 - Selecting another CLI must not silently replace, restart, or fork the attached session. Distinguish selecting an existing session from starting a new one; new-session launch behavior remains to be specified.
-- Apply a model change to an existing session only through a supported, safe control operation; do not inject slash commands into an unverified terminal input state.
+- Model switching is required, not just display: selecting a supported model must change the model used by subsequent turns of the same running session without restarting or forking it.
+- Distinguish the requested/configured model from the last response's reported model. Show pending, confirmed, failed, and unverified changes explicitly; do not label a request confirmed merely because input was delivered.
+- Discover switchable models per CLI and configured provider; transcript model IDs alone are not a supported-model catalog.
+- Implement a dedicated validated model-change operation, not arbitrary slash-command submission. Prefer structured CLI control. Any coordinated terminal-command fallback must retain the live-mode acknowledgment, identity/idle checks, durable no-retry tracking, and explicit residual draft/input-race warning. Do not operate while approval/menu/busy state is present.
+- Verify each CLI's switching semantics before enabling it. Changing the GUI selection alone must never imply the running model changed.
 - Evaluate reuse of T3 Code's components, interaction patterns, and provider integrations with license/version checks before implementing equivalents. Reuse must preserve Harken's same-live-session and terminal-history requirements.
 - This expands the earlier Claude-only scope. It does not establish that Codex discovery, transcript access, or safe control is already implemented.
 

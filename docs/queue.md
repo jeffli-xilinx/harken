@@ -1,0 +1,13 @@
+# Per-thread prompt queue
+
+In coordinated LIVE mode, Enter on a working/running thread queues ordinary text. Queue cards above the composer support inline Edit/Save/Cancel and Remove. Pause/Resume control automatic advancement; Send next never overrides idle, identity, receipt, or uncertainty checks. Slash commands are never queued. Existing idle direct-send commands are unchanged.
+
+Queues share the private SQLite submission journal. Each Claude session can have at most 20 queued/claimed items, each at most 32 KiB UTF-8. Item UUIDs are assigned before enqueue; the same UUID becomes the submission request ID. Enqueue acknowledgment alone clears the draft. An uncertain enqueue preserves the draft and disables another enqueue until GET status confirms its UUID. Do not work around uncertainty by opening another tab.
+
+Only an acknowledged, selected, connected client sends authenticated POST ticks. GET status never dispatches. A gap of more than 10 seconds pauses the queue; reconnecting does not resume it. All queues restart PAUSED and require explicit Resume. Approval/blocked/unknown states, changed or ambiguous pinned identities, and unknown delivery pause progression. No identity rebinding occurs. Select a recovered thread explicitly to inspect/resume its queue.
+
+Advancement requires the prior submission to be observed in the transcript, the same session to have been seen working/running after dispatch, and then idle/done. A fast turn whose working phase falls between polls can conservatively stall the queue. Resume and Send next do not bypass that lifecycle gate; inspect the original terminal. A receipt alone is not turn completion.
+
+A queue item is durably claimed before calling the existing at-most-once submission journal, outside the queue transaction. A crash around this boundary leaves an uncertain claim that is never automatically replayed, even if no submission row was written. Unknown/rejected dispatch is not requeued. There is deliberately no force-retry or manual uncertainty override.
+
+This is coordinated control, NOT fully safe concurrent control. Herdr has no atomic expected-identity, empty-draft, or turn-completion guard. Status can lag, another controller can interleave, and disconnection can occur during an already-started POST. Avoid terminal typing and other controllers. SQLite must remain intact on durable host-local storage outside HOME; scratch cleanup or journal removal defeats persistence. Tests use synthetic sessions only and do not inject live prompts.

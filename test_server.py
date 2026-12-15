@@ -21,6 +21,20 @@ class TranscriptTests(unittest.TestCase):
     def row(self, uid, parent, role, content):
         return {'uuid': uid, 'parentUuid': parent, 'type': role, 'message': {'content': content}}
 
+    def test_tool_activity_is_description_not_raw_command(self):
+        row = self.row('a', None, 'assistant', [{'type':'tool_use', 'name':'Bash', 'input':{'description':'Run tests', 'command':'private command'}}])
+        activity = self.parse([row])['activity']
+        self.assertEqual(activity['text'], 'Tool: Bash - Run tests')
+        self.assertNotIn('private command', activity['text'])
+
+    def test_model_from_latest_active_assistant(self):
+        a = self.row('a', None, 'assistant', 'first'); a['message']['model'] = 'model-one'
+        b = self.row('b', 'a', 'assistant', 'other branch'); b['message']['model'] = 'wrong-model'
+        c = self.row('c', 'a', 'assistant', 'current'); c['message']['model'] = 'model-two'
+        d = self.row('d', 'c', 'user', 'next')
+        self.assertEqual(self.parse([a, b, c, d])['model'], 'model-two')
+        self.assertIsNone(self.parse([self.row('u', None, 'user', 'hello')])['model'])
+
     def test_active_chain_excludes_other_branch(self):
         rows = [self.row('a', None, 'user', 'hello'), self.row('b', 'a', 'assistant', 'old branch'), self.row('c', 'a', 'assistant', 'current')]
         self.assertEqual([m['text'] for m in self.parse(rows)['messages']], ['hello', 'current'])

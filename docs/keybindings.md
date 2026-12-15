@@ -17,9 +17,11 @@ Mod means Ctrl on Windows/Linux and Cmd on macOS.
 | Send in default Enter mode | Enter |
 | Insert newline | Shift+Enter |
 | Send in configurable Mod+Enter mode | Mod+Enter |
+| Toggle browser dictation recording | Mod+Shift+D |
+| Discard recording or pending microphone permission | Escape |
 
 Use the Send shortcut setting in the header to choose Enter or Mod+Enter; it is saved per browser/app profile. Keyboard send uses the same enabled-state, consent, idle, and delivery checks as clicking Send. Held Enter and IME composition do not submit. Plain Enter inserts a newline in Mod+Enter mode.
 
-T3's queue/steer, send-and-next, new-thread launch, effort, permissions, workspace/branch, dictation, interrupt, and application settings shortcuts are not implemented because their actions are unsupported. Escape does not interrupt live work. Mod+Enter is not silently mapped to ordinary Send in default Enter mode because T3 gives it other semantics. Browser-reserved Mod+1..9 and Ctrl+Tab remain browser controls. Browser Find remains native; Harken does not claim T3's full-history search.
+T3's queue/steer, send-and-next, new-thread launch, effort, permissions, workspace/branch, interrupt, and application settings shortcuts are not implemented because their actions are unsupported. Escape does not interrupt live work. Mod+Enter is not silently mapped to ordinary Send in default Enter mode because T3 gives it other semantics. Browser-reserved Mod+1..9 and Ctrl+Tab remain browser controls. Browser Find remains native; Harken does not claim T3's full-history search.
 
 The existing slash shortcut for sidebar search remains as a Harken convenience. This is parity for supported operations, not a claim of complete T3 keyboard support.

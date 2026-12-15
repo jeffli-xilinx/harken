@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const root = path.resolve(__dirname, '../ui');
-const output = process.env.SCREENSHOT_DIR || '/tmp/harken-gui';
+const output = process.env.SCREENSHOT_DIR || fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'harken-ui-smoke-'));
 const fixtures = [
   {id:'one',title:'Refine session navigation',project:'/workspace/demo',server:'local',cli:'claude',model:'verified-session-model',status:'idle'},
   {id:'two',title:'Check connection handling',project:'/workspace/demo',server:'local',cli:'claude',model:null,status:'running'},
@@ -32,8 +32,9 @@ const fixtures = [
       const request = route.request(); requests.push({url:request.url(),method:request.method(),auth:request.headers().authorization});
       assert.equal(request.method(),'GET'); assert.equal(request.headers().authorization,'Bearer fixture-token');
       const url = new URL(request.url());
+      if (url.pathname === '/api/dictation/providers') return route.fulfill({json:{providers:[]}});
       assert.ok(['/api/threads','/api/messages'].includes(url.pathname));
-      const data = url.pathname === '/api/threads' ? {threads:fixtures} : {notice:'Read-only attached session. Fixture data.',bounded:false,messages:[
+      const data = url.pathname === '/api/threads' ? {threads:fixtures} : {model:url.searchParams.get('thread') === 'two' ? null : 'verified-session-model',notice:'Read-only attached session. Fixture data.',bounded:false,messages:[
         {role:'user',text:url.searchParams.get('thread') === 'two' ? 'Review connection recovery.' : 'Can we make the thread navigation easier to scan?'},
         {role:'assistant',text:'## Session navigation\n\nThe sidebar groups existing threads by project. The terminal remains in control.\n\n- Search projects and thread titles\n- Inspect the attached provider and model\n- Keep connection credentials in this tab\n\n```js\nconst session = await companion.readThread(id);\n```\n\n| Capability | Status |\n| --- | --- |\n| View recent messages | Available |\n| Send or change model | Disabled |'},
       ]};
@@ -43,6 +44,15 @@ const fixtures = [
     await page.goto(base+'/#token=fixture-token');
     await page.getByRole('button',{name:/Refine session/}).click();
     await page.waitForSelector('article');
+    assert.equal(await page.locator('.project-initials').first().textContent(),'DE');
+    assert.equal(await page.locator('.thread-state').first().textContent(),'idle');
+    const resize = page.getByRole('separator', {name:'Resize project sidebar'});
+    await resize.focus(); await page.keyboard.press('ArrowRight');
+    assert.equal(await resize.getAttribute('aria-valuenow'),'270');
+    await page.reload(); await page.waitForSelector('article');
+    assert.equal(await resize.getAttribute('aria-valuenow'),'270');
+    await resize.dblclick();
+    assert.equal(await resize.getAttribute('aria-valuenow'),'260');
     assert.equal(await page.locator('#desktop-connect').isVisible(),false);
     await page.locator('#search').fill('connection'); assert.equal(await page.locator('.thread').count(),1);
     await page.locator('#search').fill('');
@@ -69,8 +79,8 @@ const fixtures = [
     await page.waitForFunction(()=>document.querySelector('#messages').textContent.includes('Review connection recovery.'));
     await page.locator('#model-trigger').click(); assert.match(await page.locator('#model-results').textContent(),/Unknown \/ not exposed/);
     await page.keyboard.press('Escape');
-    assert.equal(await page.locator('#send-button').isDisabled(),true); assert.equal(await page.locator('textarea').isDisabled(),false);
-    await page.locator('textarea').fill('Local draft while session is busy/read-only');
+    assert.equal(await page.locator('#send-button').isDisabled(),true); assert.equal(await page.locator('#prompt').isDisabled(),false);
+    await page.locator('#prompt').fill('Local draft while session is busy/read-only');
     assert.equal(await page.locator('#send-button').isDisabled(),true);
     await page.locator('#font-family').selectOption('mono');
     await page.locator('#font-size').fill('18'); await page.locator('#font-size').dispatchEvent('change');

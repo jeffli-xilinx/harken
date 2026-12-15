@@ -59,6 +59,8 @@ Open the companion's newly printed URL, select an idle/done session, and acknowl
 
 Click Send once. Busy/blocked/unknown agents, slash commands, control characters, and oversized prompts are rejected. The durable journal records intent before dispatch and never automatically retries. `submitted` means CLI acknowledgment, `observed` means exact user-text transcript evidence, and neither means the agent completed the work. Uncertain delivery remains blocked; inspect the original terminal, do not resubmit or delete the journal to bypass it. The current version has no manual reconciliation UI for requests that cannot be matched.
 
+Busy Enter now queues ordinary prompts in a durable per-thread FIFO, with compact Edit/Remove cards above the composer and explicit Pause/Resume/Send next controls. Queues restart paused, require connected acknowledged polling, and never steer or interrupt. Commands cannot be queued. See [queue behavior and limitations](docs/queue.md).
+
 No live prompts were injected during implementation tests. See `docs/guarded-submission.md` for the unresolved strict-safety boundary.
 
 ## Planning
