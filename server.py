@@ -11,6 +11,7 @@ import secrets
 import subprocess
 import sqlite3
 import stat
+import sys
 import threading
 import uuid
 import time
@@ -186,6 +187,21 @@ def run(*args):
     if result.returncode:
         raise RuntimeError('Herdr query failed')
     return json.loads(result.stdout)['result']
+
+
+def claude_integration_installed():
+    """True/False from `herdr integration status`; None when it cannot be determined."""
+    try:
+        result = subprocess.run(['herdr', 'integration', 'status'], capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    for line in result.stdout.splitlines():
+        name, _, state = line.partition(':')
+        if name.strip() == 'claude':
+            return not state.strip().startswith('not installed')
+    return None
 
 
 def discover():
@@ -1152,6 +1168,9 @@ def serve(port, allowed, discover_all=False, enable_send=False, state_dir=None, 
     elif qr_module:
         terminal_qr(private_url, qr_module)
     print(('Discovery enabled for this user: select a thread to read its transcript.' if discover_all else 'Only explicitly allowed sessions are exposed.') + (' Coordinated sending enabled: NOT fully safe; no atomic identity/draft guard. Avoid terminal typing and other controllers.' if journal else ' Sending is disabled.'), flush=True)
+    if claude_integration_installed() is False:
+        print('WARNING: the Herdr Claude integration is not installed, so Herdr reports no session IDs and Harken will list no threads. '
+              'Run "herdr integration install claude", then restart or resume your Claude sessions.', file=sys.stderr, flush=True)
     scheduler = QueueScheduler(journal, lambda: live_agents()) if journal else None
     try:
         if scheduler:
