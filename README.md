@@ -144,3 +144,12 @@ providers and native IPC. They do not establish real-device reliability.
 Markdown is sanitized with vendored marked and DOMPurify. Third-party licenses
 and T3 UI adaptation notices are included under `ui/`. Review
 [security scope](SECURITY.md) before exposing an endpoint or sharing a token.
+
+## License
+
+Harken is licensed under the [MIT License](LICENSE).
+Copyright (c) 2026 Jim Wu.
+
+Third-party components and adaptations retain their respective licenses and
+copyright notices. See [third-party notices](ui/THIRD_PARTY_NOTICES) and the
+license files under [ui/vendor](ui/vendor).

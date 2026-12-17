@@ -2,6 +2,7 @@
   "name": "harken-desktop",
   "version": "0.2.3",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
