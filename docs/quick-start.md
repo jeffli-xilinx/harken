@@ -27,6 +27,20 @@ ssh -N -L 4317:127.0.0.1:4317 USER@HOST
 
 Open the printed URL through that forward. Use a trusted browser/device. The token is kept in tab-scoped browser storage; some UI preferences persist locally.
 
+For direct browser access without an SSH forward, use an optional trusted HTTPS
+reverse proxy and the exact `--public-origin`. Both routes keep token
+authentication; forwarding requires no certificate. Follow the
+[remote browser guide](mobile-browser.md) for certificate, proxy, and phone setup.
+
+## Browser Controls
+
+![Connection settings with an empty token field and Reconnect button](images/connection-settings.png)
+
+Synthetic browser fixture: after a server restart, replace the token in Settings >
+Connection. The pictured password field is empty; no real credential is shown.
+See the [illustrated UI tour](ui-tour.md) for desktop, phone, screenshot-paste,
+thread-switcher, and voice examples.
+
 ## Optional Sending
 
 Read-only is the default. To enable coordinated submission, choose a durable, private, host-local state directory outside your home directory and temporary cleanup:

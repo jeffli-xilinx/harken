@@ -31,6 +31,11 @@ Use the Send shortcut setting in the header to choose Enter or Mod+Enter; it is 
 
 T3's queue/steer, send-and-next, new-thread launch, effort, permissions, workspace/branch, interrupt, and application settings shortcuts are not implemented because their actions are unsupported. Escape does not interrupt live work. Mod+Enter is not silently mapped to ordinary Send in default Enter mode because T3 gives it other semantics. Harken handles Mod+1..9 when the client delivers the event, but Chrome/Safari may reserve it for browser tabs. Use Alt+1..9 if intercepted, or the desktop app. Ctrl+Tab remains a browser control on the web; use Alt+Q for recent threads. Browser Find remains native; Harken does not claim T3's full-history search.
 
+![Synthetic thread-number search in the browser switcher](images/thread-switcher.png)
+
+Synthetic browser fixture: type a number or search by thread/project/server.
+No real session names are shown.
+
 ## Recent threads
 
 Matches T3's recent-thread interaction: a quick Ctrl+Tab in desktop returns to

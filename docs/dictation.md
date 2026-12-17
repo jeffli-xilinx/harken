@@ -2,17 +2,22 @@
 
 The browser and native Windows Tauri UI share composer dictation and readback
 controls, gated by actual browser/WebView APIs and user microphone permission.
-Open the browser Harken server on localhost (including an SSH localhost forward).
-Remote plain HTTP cannot record a mic. Native transcription uses a fixed,
+Open the browser Harken server on localhost (including an SSH localhost forward)
+or a configured trusted HTTPS origin. Remote plain HTTP cannot record a mic. Native transcription uses a fixed,
 authenticated Rust IPC bridge over the existing SSH tunnel, not frontend HTTP.
 Windows microphone capture and local speech voices are runtime-unverified;
 see [Voice Platforms](voice-platforms.md) for the capability and test matrix.
 
+![Synthetic local-provider Voice settings in the browser](images/voice-settings.png)
+
+Synthetic browser fixture, not evidence of microphone access on a physical device.
+See the [UI tour](ui-tour.md#voice-controls) for the capture/review workflow.
+
 ## Free local CPU setup
 
 Local faster-whisper is the default selection when configured. No API key or
-service charge is needed. Audio is sent through the trusted localhost connection
-to the Harken server host / VDI, then processed there on CPU; no cloud audio upload.
+service charge is needed. Audio is sent through the authenticated SSH/localhost or trusted HTTPS connection
+to the Harken server host, then processed there on CPU; no cloud audio upload.
 Install and download explicitly BEFORE starting the Harken server, not during a request:
 
 ```sh
@@ -45,17 +50,20 @@ short standalone dictation. This is not a guarantee against hallucination or acc
 Systran/faster-whisper-small.en into a different directory and change the environment
 for an accuracy comparison (more CPU time / memory). Restart after changing setup.
 
-The composer mic (or Ctrl/Cmd+Shift+D) starts recording after explicit provider
-consent. Press again to stop and transcribe once. Escape discards an active
-recording or invalidates a pending microphone permission request; it never sends
+Choose a configured provider in Settings > Voice. The composer mic (or
+Ctrl/Cmd+Shift+D) starts recording after browser/OS microphone permission. In
+ordinary dictation, press Stop to transcribe once. During microphone startup or
+transcription, the same control cancels the pending action. Escape discards an
+active recording or invalidates pending capture/transcription; it never sends
 or interrupts an agent. A timer and pulsing Stop control stay in the composer.
 The transcript appends only when the original thread is still selected and
 editable; otherwise review it under Voice settings and results. No automatic
 Send or queue action occurs. Closing settings does not stop the mic.
 
-Consent lasts in this tab until provider change or reload. Cloud consent explicitly
-authorizes a billed call on Stop; no cloud recording starts before consent.
-Compare hints off/on remains an explicit two-run action, never an automatic one.
+There is no separate in-app consent checkbox. Selecting a cloud provider and
+stopping a recording makes a billed upload; browser/OS microphone permissions
+still apply. Compare hints off/on remains an explicit two-run action, never an
+automatic one.
 This is independently implemented behavior inspired by T3's pinned
 ComposerSpeechButton.tsx and useDictationShortcut.ts, not copied React code.
 
@@ -79,8 +87,8 @@ may be retired by the provider; prefer the current documented default.
 
 ## Use and cost
 
-Use the composer mic. First use opens Voice settings and results for consent;
-then click the mic again to record, and Stop to transcribe. Recording stops at
+Use the composer mic. If no configured provider is selected, open Voice settings
+and choose one, then click the mic to record and Stop to transcribe. Recording stops at
 60 seconds; clips over 10 MiB or empty clips cannot be transcribed. Audio stays
 in browser memory, not on disk. Select a configured provider. Vocabulary is
 optional, entered manually as one term/phrase per line (80 words / 1000 bytes).
@@ -88,8 +96,8 @@ Deepgram encodes each line as a repeated keyterm parameter; OpenAI receives a
 prompt only with hints on. No session transcript or other session metadata is
 included.
 
-For cloud providers, check the explicit billed-upload consent box before recording.
-Stop makes one paid call. For a retained clip, explicitly click Transcribe (one paid
+For cloud providers, selecting that provider means the next Stop makes one paid
+transcription call. There is no extra consent checkbox. For a retained clip, explicitly click Transcribe (one paid
 call), or Compare hints off/on (two paid calls). Compare uses the same clip and
 provider sequentially. Each click is a fresh billed request; there is no
 automatic retry or unlimited background sampling. A failed comparison can leave
@@ -105,8 +113,9 @@ it never sends a prompt. Check the current thread before insertion. Delete
 clears the in-memory clip/results. Reloading or closing the tab discards them.
 Provider retention policies still apply after upload; deleting locally cannot
 recall provider copies. Do not record sensitive content without permission.
-No adaptive learning, automatic correction rewriting, readback, or audio disk
-persistence is implemented.
+No adaptive learning, automatic correction rewriting, or audio disk persistence
+is implemented. Per-response readback and page-local opt-in auto-read use local
+browser voices; see [Hands-free and Readback](handsfree.md).
 
 ## API and privacy
 

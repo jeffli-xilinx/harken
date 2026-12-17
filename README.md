@@ -2,7 +2,7 @@
 
 **Speak. Build. Go.**
 
-A super lightweight, voice-first way to orchestrate your coding sessions. Everywhere.
+A super lightweight, voice-first orchestrator for AI coding agents.
 
 - **Voice-first interaction:** dictate prompts, hear responses read aloud, or use
   opt-in hands-free mode.
@@ -16,6 +16,22 @@ A super lightweight, voice-first way to orchestrate your coding sessions. Everyw
 - **Prompt queues:** line up follow-up work while the coding agent is busy.
 - **Build wherever you are:** use a browser or Windows desktop app, with a compact,
   phone-friendly web interface for building on the go.
+
+## See Harken
+
+Desktop browser view with numbered threads, formatted responses, and a compact
+composer:
+
+![Harken desktop browser with synthetic coding sessions](docs/images/desktop-conversation.png)
+
+**Copy, paste, preview, and send screenshots with your prompt:**
+
+![Pasted synthetic screenshot preview in the composer](docs/images/screenshot-paste.png)
+
+All examples use synthetic data, not real sessions. See the
+[illustrated guide](docs/ui-tour.md) for phone layouts, thread switching,
+connection settings, and voice controls. These are browser captures, not proof of
+real-device iPhone or native Windows behavior.
 
 ## Developer beta
 
