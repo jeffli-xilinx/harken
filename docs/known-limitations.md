@@ -1,8 +1,8 @@
 # Known Limitations
 
-Harken is a prototype, not a security boundary between users or a replacement for the original terminal.
+Harken 0.2.3 is a developer beta, not a security boundary between users or a replacement for the original terminal.
 
-- Settings > About shows the bundled Web UI, compiled Desktop (when present), and connected server versions and protocol. PREVIEW requires exact client/server release versions and protocol 1, including patch versions. Legacy servers without health metadata are labeled unknown, not assumed compatible. Install matching previews and reload/reconnect on mismatch. The browser checks health once per connection/page load; reload after replacing a running server. A blocked client does not pause previously authorized background server queues.
+- Settings > About shows the bundled Web UI, compiled Desktop (when present), and connected server versions and protocol. Compatibility requires matching major.minor releases and protocol 1; patch versions may differ. New actions additionally require server capability support. Legacy servers without health metadata are labeled unknown, not assumed compatible. Install compatible beta clients/servers and reload/reconnect on mismatch. The browser checks health once per connection/page load; reload after replacing a running server. A blocked client does not pause previously authorized background server queues.
 - Supported discovery depends on compatible Herdr metadata and existing supported sessions. Arbitrary terminal agents and other CLIs are not interchangeable.
 - The browser polls saved messages; it does not stream tokens. Recent history is bounded and may omit older messages, tool output, sidechains, or internal records. Compaction and lifecycle compatibility need more coverage.
 - Sending is opt-in and coordinated, not atomic concurrent control. Identity checks cannot eliminate the race with another controller. Never drive the same pane concurrently.
@@ -13,6 +13,9 @@ Harken is a prototype, not a security boundary between users or a replacement fo
 - Hosted transcription sends audio to the configured provider and may incur charges. Local transcription requires separately installed dependencies and cached models. Browser microphone permissions, HTTPS requirements, and speech features vary by platform. Readback can expose conversation text to people nearby.
 - The default server is loopback-only. Use SSH forwarding for remote access. VPN/reverse-proxy mobile access is an advanced deployment requiring explicit origin configuration, trusted TLS, and operator access controls; do not expose the service publicly.
 - Bearer URLs, browser storage, transcripts, state journals, and attachments are sensitive. Private file modes are not encryption at rest. Harken does not make a shared account or compromised browser safe.
-- Desktop source and mocked transport tests do not establish a working Windows installer. Actual Windows packaging and execution, mobile device behavior, and a fresh clean-wheel installation require release validation.
+- Packaging/build checks and mocked transports do not establish real-device reliability. Windows microphone/playback, actual WebView shortcut delivery, and physical iPhone behavior remain incompletely validated. The Windows installer is unsigned.
+- Auto-read starts off after reload/reconnect. Hands-free is an explicit local-provider mode, not an always-listening wake-word service; commands are standalone `submit message`, `discard`, and `stop listening`. Speech recognition is fallible.
+- Stop agent sends one Escape only after working-state/identity checks and pauses Harken queues. It requests interruption, not rollback or proof of cancellation. A terminal dialog can consume Escape, CLI-internal queues are not controlled, and there remains a preflight-to-key race.
+- Clear status distinguishes request acknowledgment from a same-process conversation change, but neither independently proves reset completion: resuming an existing conversation can also change its ID. No lifecycle hook integration is installed; the beta deliberately leaves completion unverified rather than showing a false success. `/clear` does not delete memory files.
 
 Keep the original terminal available for checking identity, delivery, approvals, and completion. See [Quick Start](quick-start.md) for conservative defaults.

@@ -52,6 +52,25 @@ removes the fragment and keeps the token in origin-scoped sessionStorage so a
 refresh in that tab works. Closing the tab may require reopening the private
 URL. Moving origins requires authenticating again.
 
+After restarting the server, reuse the same tab through Settings > Connection >
+Update token and reconnect, or the Update token button in the connection notice.
+That button appears only after an HTTP 401 token rejection. Network failures,
+timeouts, and other server errors keep the existing token and retry connecting
+without suggesting a token change. A compact, persistent notice above the
+conversation says `Connection lost - retrying...` during transport failures,
+including while the phone sidebar is closed. It clears after a successful
+refresh. HTTP server errors show a distinct request-failure notice. Settings >
+Connection remains available.
+Paste only the new token, not the full URL. The password field is cleared after
+submission or closing Settings. Harken checks the token against `/api/health` on
+the existing origin only; it never sends the token in a URL, follows redirects,
+or accepts a different host. A rejected token leaves the saved token untouched.
+A valid token replaces this tab's sessionStorage token and reloads the same tab,
+rechecking version compatibility. Saved drafts, selection, and pending request
+IDs remain; no prompt or enqueue is retried. Local screenshot previews and
+page-only conversation history are lost on reload. The native desktop client
+continues to use its existing SSH connection form.
+
 Only an HTTPS origin is accepted: no trailing slash, path, query, fragment,
 userinfo, wildcard, percent escapes, or whitespace. Hosts are normalized to
 lowercase and port 443 is omitted. Use the printed normalized URL. Nondefault

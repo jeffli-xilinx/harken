@@ -166,6 +166,22 @@ async fn request(connection: &Connection, path: &str) -> Result<Value, String> {
         .await
         .map_err(|_| "Invalid Harken server response.".into())
 }
+fn validated_external_url(value: &str) -> Result<String, String> {
+    if value.len() > 8192 || value.chars().any(char::is_control) {
+        return Err("Invalid external link.".into());
+    }
+    let parsed = url::Url::parse(value).map_err(|_| "Invalid external link.")?;
+    if !["http", "https"].contains(&parsed.scheme()) || parsed.host_str().is_none()
+        || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Only HTTP/HTTPS links without embedded credentials can be opened.".into());
+    }
+    Ok(parsed.to_string())
+}
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let target = validated_external_url(&url)?;
+    open::that_detached(target).map_err(|_| "Cannot open the default browser.".into())
+}
 const PROTOCOL_VERSION: u64 = 1;
 #[tauri::command]
 fn app_info() -> Value {
@@ -287,21 +303,73 @@ async fn get_json(path: String, state: tauri::State<'_, Backend>) -> Result<Valu
 fn valid_rename(text: &str) -> bool {
     text.strip_prefix("/rename ").map(|name| !name.is_empty() && name == name.trim() && name.len() <= 120 && !name.chars().any(char::is_control)).unwrap_or(false)
 }
+fn valid_personal_skill_name(name: &str) -> bool {
+    let Some(command) = name.strip_prefix('/') else { return false; };
+    if name.len() > 81 || !command.split(':').all(|segment| {
+        !segment.is_empty() && segment.as_bytes()[0].is_ascii_alphanumeric()
+            && segment.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    }) {
+        return false;
+    }
+    // Built-in tokens never become personal skills, even with different case.
+    // Namespaced commands are distinct exact names (for example /plugin:review).
+    ![
+        "clear", "compact", "cost", "context", "rename", "model", "exit", "quit", "help",
+        "status", "config", "settings", "permissions", "permission", "allowed-tools",
+        "add-dir", "agents", "mcp", "plugin", "plugins", "hooks", "init", "login", "logout",
+        "ide", "terminal-setup", "vim", "sandbox", "resume", "fork", "rewind", "reset",
+        "restore", "teleport", "remote-control", "remote-env", "export", "feedback", "bug",
+        "doctor", "release-notes", "theme", "output-style", "memory", "plan", "fast", "voice",
+        "tasks", "todos", "usage", "upgrade", "install-github-app", "install-slack-app",
+        "keybindings", "keybindings-help", "desktop", "mobile",
+    ].iter().any(|builtin| command.eq_ignore_ascii_case(builtin))
+}
+fn personal_skill_command(text: &str) -> Option<&str> {
+    if text != text.trim() || text.chars().any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}') {
+        return None;
+    }
+    let command = match text.split_once(' ') {
+        Some((command, arguments)) if !arguments.is_empty() && !arguments.starts_with(char::is_whitespace) => command,
+        Some(_) => return None,
+        None => text,
+    };
+    if valid_personal_skill_name(command) { Some(command) } else { None }
+}
+fn allowed_personal_skill(text: &str, policy: &Value) -> bool {
+    let Some(command) = personal_skill_command(text) else { return false; };
+    let Some(entries) = policy.get("allowed_skills").and_then(Value::as_array) else { return false; };
+    // Validate the whole policy, not just the matching entry. Missing, oversized,
+    // mixed-type, reserved or malformed policy entries all fail closed.
+    entries.len() <= 64
+        && entries.iter().all(|entry| entry.as_str().map(valid_personal_skill_name).unwrap_or(false))
+        && entries.iter().any(|entry| entry.as_str() == Some(command))
+}
 #[tauri::command]
 async fn send_prompt(thread: String, request_id: String, text: String, confirmed_clear: Option<bool>, confirmed_compact: Option<bool>, attachment_ids: Option<Vec<String>>, state: tauri::State<'_, Backend>) -> Result<Value, String> {
     if confirmed_clear.is_some()
         || (text == "/compact" && confirmed_compact != Some(true)) || (text != "/compact" && confirmed_compact.is_some()) {
         return Err("Exact /clear or /compact requires its own explicit confirmation.".into());
     }
+    let custom_command = text.trim_start().starts_with('/')
+        && !["/cost", "/context", "/clear", "/compact"].contains(&text.as_str())
+        && !valid_rename(&text);
     if thread.len() != 64 || !thread.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         || request_id.len() != 36 || !request_id.bytes().enumerate().all(|(i,c)| if [8,13,18,23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() && !c.is_ascii_uppercase() })
-        || text.trim().is_empty() || text.len() > 32768 || text.trim_start().starts_with('<') || (text.trim_start().starts_with('/') && !["/cost", "/context", "/clear", "/compact"].contains(&text.as_str()) && !valid_rename(&text))
+        || text.trim().is_empty() || text.len() > 32768 || text.trim_start().starts_with('<') || (custom_command && personal_skill_command(&text).is_none())
         || text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
         return Err("Invalid bounded plain-text submission.".into());
     }
     let state = state.0.lock().await;
     let connection = state.as_ref().ok_or("Connect first. Nothing sent.")?;
     if connection.child.is_none() { return Err("Disconnected. Nothing sent; reconnect explicitly.".into()); }
+    if custom_command {
+        // Fetch current authenticated server policy under the same connection
+        // lock. Never trust an IPC/UI allowlist, cache a grant or replay a POST.
+        let policy = request(connection, "/api/threads").await?;
+        if !allowed_personal_skill(&text, &policy) {
+            return Err("Personal skill is not allowed by current server policy. Nothing sent.".into());
+        }
+    }
     // Fixed endpoint, one attempt, never restart/reconnect-and-send.
     let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client.")?;
     let mut payload = serde_json::json!({"thread":thread,"request_id":request_id,"text":text});
@@ -317,6 +385,42 @@ async fn send_prompt(thread: String, request_id: String, text: String, confirmed
         .send().await.map_err(|_| "Delivery unknown. Inspect submission status; do not resend.")?;
     if !response.status().is_success() { return Err("Submission not confirmed. Inspect status; do not resend.".into()); }
     response.json().await.map_err(|_| "Delivery unknown. Inspect status; do not resend.".into())
+}
+fn valid_interrupt_identifiers(thread: &str, request_id: &str) -> bool {
+    thread.len() == 64
+        && thread.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        && request_id.len() == 36
+        && request_id.bytes().enumerate().all(|(i, c)| {
+            if [8, 13, 18, 23].contains(&i) {
+                c == b'-'
+            } else {
+                c.is_ascii_digit() || (b'a'..=b'f').contains(&c)
+            }
+        })
+}
+#[tauri::command]
+async fn interrupt_agent(thread: String, request_id: String, state: tauri::State<'_, Backend>) -> Result<Value, String> {
+    if !valid_interrupt_identifiers(&thread, &request_id) {
+        return Err("Invalid stop request identifiers. Nothing attempted.".into());
+    }
+    let mut state = state.0.lock().await;
+    let connection = state.as_mut().ok_or("Connect first. Stop was not requested.")?;
+    let child = connection.child.as_mut().ok_or("Disconnected. Stop was not requested; reconnect explicitly.")?;
+    if child.try_wait().map_err(|_| "Cannot check SSH. Stop was not requested; reconnect explicitly.")?.is_some() {
+        return Err("Disconnected. Stop was not requested; reconnect explicitly.".into());
+    }
+    // Keep the connection lock through this single fixed POST. Never reconnect,
+    // retry or turn the server's requested/unknown/rejected state into 'stopped'.
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20)).build().map_err(|_| "Cannot create HTTP client. Stop was not requested.")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/interrupt", connection.port))
+        .header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&connection.token)
+        .json(&serde_json::json!({"thread":thread,"request_id":request_id}))
+        .send().await.map_err(|_| "Stop request outcome unknown. Inspect thread status; do not retry automatically.")?;
+    if !response.status().is_success() {
+        return Err("Stop request unconfirmed. Inspect thread status; do not retry automatically.".into());
+    }
+    response.json().await.map_err(|_| "Stop response unavailable. Inspect thread status; do not retry automatically.".into())
 }
 #[tauri::command]
 async fn model_select(thread: String, request_id: String, model: String, state: tauri::State<'_, Backend>) -> Result<Value, String> {
@@ -452,7 +556,7 @@ async fn upload_attachment(payload: Value, state: tauri::State<'_, Backend>) -> 
 fn main() {
     tauri::Builder::default()
         .manage(Backend::default())
-        .invoke_handler(tauri::generate_handler![app_info, connect, disconnect, get_json, send_prompt, model_select, reconcile_submission, queue_action, dictation_transcribe, upload_attachment])
+        .invoke_handler(tauri::generate_handler![open_external, app_info, connect, disconnect, get_json, send_prompt, interrupt_agent, model_select, reconcile_submission, queue_action, dictation_transcribe, upload_attachment])
         .build(tauri::generate_context!())
         .expect("Cannot initialize Harken")
         .run(|app, event| {
@@ -468,6 +572,126 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interrupt_identifiers_accept_exact_lowercase_hex_and_uuid() {
+        let thread = "0123456789abcdef".repeat(4);
+        for request_id in ["01234567-89ab-cdef-0123-456789abcdef", "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"] {
+            assert!(valid_interrupt_identifiers(&thread, request_id));
+        }
+    }
+    #[test]
+    fn interrupt_identifiers_reject_invalid_threads() {
+        let thread = "0123456789abcdef".repeat(4);
+        let request_id = "01234567-89ab-cdef-0123-456789abcdef";
+        for invalid in [String::new(), "a".repeat(63), "a".repeat(65), thread.to_ascii_uppercase(), format!("{}\n", &thread[..63]), format!(" {}", &thread[..63]), format!("{}g", &thread[..63]), format!("{}\u{00e9}", &thread[..62])] {
+            assert!(!valid_interrupt_identifiers(&invalid, request_id), "{:?}", invalid);
+        }
+    }
+    #[test]
+    fn interrupt_identifiers_reject_noncanonical_uuids() {
+        let thread = "a".repeat(64);
+        let request_id = "01234567-89ab-cdef-0123-456789abcdef";
+        for invalid in [String::new(), request_id[..35].into(), format!("{}0", request_id), request_id.to_ascii_uppercase(), request_id.replace('-', ""), format!("{{{}}}", request_id), format!("{}\n", &request_id[..35]), format!("{}\u{00e9}", &request_id[..34])] {
+            assert!(!valid_interrupt_identifiers(&thread, &invalid), "{:?}", invalid);
+        }
+        for index in 0..request_id.len() {
+            let mut invalid = request_id.to_owned();
+            invalid.replace_range(index..index + 1, if [8, 13, 18, 23].contains(&index) { "0" } else { "-" });
+            assert!(!valid_interrupt_identifiers(&thread, &invalid), "{:?}", invalid);
+            invalid.replace_range(index..index + 1, "g");
+            assert!(!valid_interrupt_identifiers(&thread, &invalid), "{:?}", invalid);
+        }
+    }
+    #[test]
+    fn personal_skill_policy_requires_exact_command_names() {
+        let policy = serde_json::json!({"allowed_skills":["/pr", "/plugin:review", "/team-1:review_code", "/0"]});
+        for text in ["/pr", "/pr raise", "/plugin:review", "/plugin:review check this", "/team-1:review_code", "/0", "/pr ordinary \u{00e9}\u{4e2d} text", "/pr two  internal spaces"] {
+            assert!(allowed_personal_skill(text, &policy), "{:?}", text);
+        }
+        for text in ["/PR", "/pr-extra", "/pr:review", "/plugin", "/plugin:reviewer", "/team-1", "/pr/raise", "ordinary text"] {
+            assert!(!allowed_personal_skill(text, &policy), "{:?}", text);
+        }
+        assert!(!allowed_personal_skill("/pr", &serde_json::json!({"allowed_skills":["/pr-extra", "/pr:review"]})));
+        assert!(!allowed_personal_skill("/pr", &serde_json::json!({"allowed_skills":[]})));
+    }
+    #[test]
+    fn personal_skill_policy_rejects_malformed_values() {
+        for policy in [
+            serde_json::json!(null), serde_json::json!([]), serde_json::json!({}),
+            serde_json::json!({"allowed_skills":null}), serde_json::json!({"allowed_skills":true}),
+            serde_json::json!({"allowed_skills":"/pr"}), serde_json::json!({"allowed_skills":{"/pr":true}}),
+        ] {
+            assert!(!allowed_personal_skill("/pr", &policy), "{:?}", policy);
+        }
+        for invalid in [serde_json::json!(null), serde_json::json!(true), serde_json::json!(1), serde_json::json!([]), serde_json::json!({})] {
+            assert!(!allowed_personal_skill("/pr", &serde_json::json!({"allowed_skills":["/pr", invalid]})));
+        }
+        for name in ["", "/", "pr", "//pr", "/:pr", "/pr:", "/pr::review", "/_pr", "/-pr", "/pr:_review", "/pr:-review", "/pr.name", "/pr/name", "/pr name", " /pr", "/pr ", "/pr\n", "/pr\t", "/pr\u{007f}", "/pr\u{0085}", "/pr\u{2028}", "/pr\u{2029}", "/\u{00e9}"] {
+            assert!(!valid_personal_skill_name(name), "{:?}", name);
+            assert!(!allowed_personal_skill("/pr", &serde_json::json!({"allowed_skills":["/pr", name]})), "{:?}", name);
+        }
+    }
+    #[test]
+    fn personal_skill_policy_is_bounded() {
+        let longest = format!("/{}", "a".repeat(80));
+        let too_long = format!("{}a", longest);
+        assert!(valid_personal_skill_name(&longest));
+        assert!(allowed_personal_skill(&longest, &serde_json::json!({"allowed_skills":[longest.clone()]})));
+        assert!(!valid_personal_skill_name(&too_long));
+        assert!(!allowed_personal_skill("/pr", &serde_json::json!({"allowed_skills":["/pr", too_long]})));
+        let mut entries: Vec<String> = (0..63).map(|i| format!("/skill{}", i)).collect();
+        entries.push("/pr".into());
+        assert!(allowed_personal_skill("/pr", &serde_json::json!({"allowed_skills":entries.clone()})));
+        entries.push("/extra".into());
+        assert!(!allowed_personal_skill("/pr", &serde_json::json!({"allowed_skills":entries})));
+    }
+    #[test]
+    fn personal_skill_invocations_are_strict_single_lines() {
+        let policy = serde_json::json!({"allowed_skills":["/pr"]});
+        for text in [" /pr", "/pr ", "\t/pr", "/pr\n", "/pr  raise", "/pr \u{00a0}raise", "/pr\u{00a0}raise", "/pr raise ", "/pr\n/clear", "/pr raise\rnext", "/pr\targ", "/pr arg\u{2028}next", "/pr arg\u{2029}next"] {
+            assert!(!allowed_personal_skill(text, &policy), "{:?}", text);
+        }
+        for code in (0..=31).chain(127..=159) {
+            let text = format!("/pr arg{}next", char::from_u32(code).unwrap());
+            assert!(!allowed_personal_skill(&text, &policy), "{:?}", text);
+        }
+    }
+    #[test]
+    fn personal_skill_policy_cannot_authorize_builtins() {
+        for name in [
+            "clear", "compact", "cost", "context", "rename", "model", "exit", "quit", "help",
+            "status", "config", "settings", "permissions", "permission", "allowed-tools",
+            "add-dir", "agents", "mcp", "plugin", "plugins", "hooks", "init", "login", "logout",
+            "ide", "terminal-setup", "vim", "sandbox", "resume", "fork", "rewind", "reset",
+            "restore", "teleport", "remote-control", "remote-env", "export", "feedback", "bug",
+            "doctor", "release-notes", "theme", "output-style", "memory", "plan", "fast", "voice",
+            "tasks", "todos", "usage", "upgrade", "install-github-app", "install-slack-app",
+            "keybindings", "keybindings-help", "desktop", "mobile",
+        ] {
+            for token in [format!("/{}", name), format!("/{}", name.to_ascii_uppercase())] {
+                let policy = serde_json::json!({"allowed_skills":["/pr", token.clone()]});
+                assert!(!valid_personal_skill_name(&token), "{}", token);
+                assert!(!allowed_personal_skill(&token, &policy), "{}", token);
+                assert!(!allowed_personal_skill("/pr", &policy), "{}", token);
+            }
+        }
+        let policy = serde_json::json!({"allowed_skills":["/pr"]});
+        for text in ["/clear yes", " /clear", "/clear\n", "/compact now", "/compact ", "/rename", "/rename ", "/rename\tname", "/model other"] {
+            assert!(!allowed_personal_skill(text, &policy), "{:?}", text);
+        }
+        assert!(valid_rename("/rename New thread"));
+        assert!(!valid_rename("/rename "));
+        assert!(!valid_rename("/rename New\nthread"));
+    }
+    #[test]
+    fn external_links_are_http_only() {
+        for value in ["https://example.com/file.pptx", "http://host.example:8080/report"] {
+            assert!(validated_external_url(value).is_ok());
+        }
+        for value in ["javascript:alert(1)", "file:///secret", "data:text/html,x", "https://user:pass@example.com", "https://example.com/\nrun", "--option"] {
+            assert!(validated_external_url(value).is_err());
+        }
+    }
     #[test]
     fn preview_versions_require_same_major_minor_and_protocol() {
         for version in ["0.2.0", "0.2.1", "0.2.99", "0.2.2-rc.1+build.4"] {

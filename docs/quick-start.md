@@ -1,22 +1,23 @@
 # Quick Start
 
-Harken is a browser window into existing terminal coding sessions. It does not start an agent. These instructions describe the unpublished 0.2.0 release candidate built from source. Start with read-only access on a trusted Linux session host.
+Harken is a browser or desktop window into existing terminal coding sessions. It does not start an agent. These instructions describe the 0.2.3 developer beta. Start with read-only access on a trusted Linux session host.
 
 ## Install and Start
 
-Requirements: Python 3.10 or newer, a compatible Herdr installation (0.8.0 metadata), and an existing supported session. From a source checkout:
+Requirements: Linux, Python 3.10 or newer, a compatible Herdr installation (0.8.0 metadata), and an existing supported session. Install the wheel into your preferred Python environment:
 
 ```sh
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install .
-harken-server --help
+python -m pip install --upgrade https://github.com/jimw567/harken/releases/download/v0.2.3/harken_server-0.2.3-py3-none-any.whl
+harken-server --version
 harken-server --allow-session SESSION_UUID
 ```
 
+For development from a source checkout, use `python -m pip install .` instead.
+The Windows installer is available on the same [release page](https://github.com/jimw567/harken/releases/tag/v0.2.3); it connects to a separately started Linux server over SSH.
+
 Replace `SESSION_UUID` with the exact session identifier from `herdr --session main agent list`. Repeat `--allow-session` for more sessions. Alternatively, `harken-server --discover` explicitly authorizes discovery and selected-thread reading of supported sessions for your account.
 
-Open the printed loopback URL on the same machine. The URL includes a bearer token: anyone holding it can access the allowed conversations and any enabled actions. Do not share it, log it, or include it in screenshots. Restarting the server changes the token. Close the browser tab when finished.
+Open the printed loopback URL on the same machine. The URL includes a bearer token: anyone holding it can access the allowed conversations and any enabled actions. Do not share it, log it, or include it in screenshots. Restarting the server changes the token. Reuse the tab through Settings > Connection; paste the new token and click Reconnect. Only a rejected token displays an Update token button in the main conversation. Connection failures show a retry notice without requesting a new token. Close the browser tab when finished.
 
 For another computer, use your own SSH local forward rather than exposing the server:
 
@@ -42,4 +43,4 @@ Queued prompts require special care: resumed queues can run while disconnected, 
 
 Voice and screenshots are optional. Review provider setup and privacy before enabling voice; hosted transcription sends audio to the configured provider. Screenshots stay in the composer until Send and then become private host files referenced by the CLI, not native inline attachments.
 
-See [Known Limitations](known-limitations.md), [Queues](queue.md), [Dictation](dictation.md), and [Screenshots](screenshots.md). A clean-wheel installation smoke test is still required before release.
+See [Known Limitations](known-limitations.md), [Queues](queue.md), [Dictation](dictation.md), and [Screenshots](screenshots.md). Release checks cover synthetic API/media/agent fixtures and a clean-wheel installation smoke test. They do not replace real-device microphone, iPhone, or live CLI validation. Start with a small, informed beta group.

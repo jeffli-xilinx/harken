@@ -28,7 +28,7 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
   await page.locator('button.thread').filter({hasText:'Beta fixture'}).click(); assert.equal(await page.locator('#screenshot-preview img').count(),0);
   await page.locator('button.thread').filter({hasText:'Alpha fixture'}).click(); assert.equal(await page.locator('#screenshot-preview img').count(),1);
   await page.locator('#screenshot-preview button').click(); assert.equal(await page.locator('#screenshot-preview img').count(),0);
-  await paste(); fail=true; await page.locator('#send-button').click(); await page.waitForFunction(()=>document.getElementById('notice').textContent.includes('Synthetic image rejection'));
+  await paste(); fail=true; await page.locator('#send-button').click(); await page.waitForFunction(()=>document.querySelector('#messages .send-rejection')?.textContent.includes('Synthetic image rejection'));
   assert.equal(sends,0); assert.equal(await page.locator('#screenshot-preview img').count(),1);
   fail=false; hold=true; await page.locator('#send-button').click(); await page.waitForTimeout(80);
   await page.locator('button.thread').filter({hasText:'Beta fixture'}).click(); release();

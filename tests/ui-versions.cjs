@@ -26,12 +26,13 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
       await page.goto(`http://127.0.0.1:${server.address().port}/#token=synthetic`);
       const compatible = validVersions.includes(health.server_version) && health.protocol_version === 1;
       await page.waitForFunction(() => document.getElementById('about-compatibility').textContent.length > 0);
+      assert.equal(await page.locator('#release-label').textContent(), await page.evaluate(() => `Beta v${UI_VERSION}`));
       await page.locator('#settings-trigger').click();
-      assert.match(await page.locator('#about-ui').textContent(), /0.2.2.*protocol 1/);
+      assert.match(await page.locator('#about-ui').textContent(), /0.2.3.*protocol 1/);
       assert.equal(await page.locator('#about-desktop').isVisible(), false);
       if (compatible) assert.match(await page.locator('#about-compatibility').textContent(), /Compatible 0\.2\.x.*protocol 1.*Patch differences are informational/);
       else {
-        assert.match(await page.locator('#notice').textContent(), /version mismatch.*0.2.2[\s\S]*Install matching/);
+        assert.match(await page.locator('#notice').textContent(), /version mismatch.*0.2.3[\s\S]*Install matching/);
         assert.equal(requests.includes('/api/threads'), false);
         assert.equal(await page.locator('#send-button').isDisabled(), true);
         const error = await page.evaluate(() => mutationFetch('/api/queue',{method:'POST'}).catch(e => e.message));

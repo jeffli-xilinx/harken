@@ -1,0 +1,66 @@
+name: Prepare beta release
+
+on:
+  push:
+    tags:
+      - 'v0.*'
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    uses: ./.github/workflows/server-wheel.yml
+  windows:
+    uses: ./.github/workflows/windows-desktop.yml
+  draft:
+    needs: [wheel, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+      - name: Validate tag and stage checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import re
+          import tomllib
+          version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
+          tag = os.environ['TAG']
+          if not re.fullmatch(r'v0\.[0-9]+\.[0-9]+', tag) or tag != 'v' + version:
+              raise SystemExit('Tag must match the packaged beta version')
+          root = Path(os.environ['RUNNER_TEMP']) / 'release-assets'
+          wheel = root / ('harken_server-' + version + '-py3-none-any.whl')
+          installer = root / ('Harken_' + version + '_x64-setup.exe')
+          source = root / 'harken-source.tar.gz'
+          if not all(path.is_file() for path in [wheel, installer, source]):
+              raise SystemExit('Missing expected wheel, installer or source asset')
+          source = source.rename(root / ('harken-' + version + '-source.tar.gz'))
+          assets = sorted([wheel, installer, source])
+          (root / 'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name + '\n' for path in assets))
+          PY
+      - name: Create or fill draft prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          notes="docs/releases/$version.md"
+          test -f "$notes"
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/is-draft" 2>/dev/null; then
+            test "$(<"$RUNNER_TEMP/is-draft")" = true || { printf 'Refusing to overwrite a published release\n'; exit 1; }
+          else
+            gh release create "$TAG" --verify-tag --draft --prerelease --title "Harken $version Beta" --notes-file "$notes"
+          fi
+          gh release upload "$TAG" "$RUNNER_TEMP"/release-assets/*

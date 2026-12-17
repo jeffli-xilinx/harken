@@ -149,6 +149,7 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), path=require(
     assert.equal(await page.locator('#dict-results section').count(),0);
     assert.equal(await page.locator('#prompt').inputValue(),'Raw transcript');
     if (native) {
+      if (await page.locator('#settings-dialog').isVisible()) await page.locator('#settings-close').click();
       assert.equal(await page.evaluate(()=>speakText('Synthetic native readback')),true);
       assert.deepEqual(await page.evaluate(()=>window.spoken),['Synthetic native readback']);
       await page.locator('#speech-stop').click();

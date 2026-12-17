@@ -9,9 +9,9 @@ const fixtures=Array.from({length:12},(_,i)=>({id:'t'+i,title:'Task '+i,project:
  await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
  try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',args:['--no-sandbox'],env:{...process.env,HOME:output}});
- const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));let live=[...fixtures];
+ const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));let live=[...fixtures], messages=[{id:'before-clear',role:'user',text:'History before clear'}];
  await page.route('**/api/**',route=>{
-      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.2',protocol_version:1}});assert.equal(route.request().method(),'GET');const u=new URL(route.request().url());return route.fulfill({json:u.pathname==='/api/threads'?{threads:live}:u.pathname==='/api/dictation/providers'?{providers:[]}:{messages:[]}});});
+      if (new URL(route.request().url()).pathname === '/api/health') return route.fulfill({json:{status:'ok',mode:'read-only',server_version:'0.2.2',protocol_version:1}});assert.equal(route.request().method(),'GET');const u=new URL(route.request().url());return route.fulfill({json:u.pathname==='/api/threads'?{threads:live}:u.pathname==='/api/dictation/providers'?{providers:[]}:{messages}});});
  const base=`http://127.0.0.1:${server.address().port}`;
  const ids=()=>page.locator('button.thread').evaluateAll(ns=>ns.map(n=>n.dataset.threadId));
  const menu=id=>page.locator(`.thread-row[data-thread-id="${id}"] .thread-actions`);
@@ -21,6 +21,11 @@ const fixtures=Array.from({length:12},(_,i)=>({id:'t'+i,title:'Task '+i,project:
  await page.reload();await page.waitForSelector('button.thread');assert.equal((await ids())[0],'t1');
  await page.locator('#search').fill('alpha');await move('t0','Move down');await page.locator('#search').fill('');assert.deepEqual((await ids()).slice(0,5),['t1','t2','t0','t3','t4']);
  await page.keyboard.press('Control+1');assert.equal(await page.evaluate(()=>localStorage.getItem('harken.selectedThread')),'t1');
+ await page.waitForSelector('#messages article');
+ messages=[];await page.waitForTimeout(3300);assert.match(await page.locator('#messages').innerText(),/History before clear/);
+ messages=[{id:'after-clear',role:'assistant',text:'Response in fresh context'}];await page.waitForTimeout(3300);
+ assert.match(await page.locator('#messages').innerText(),/History before clear/);assert.match(await page.locator('#messages').innerText(),/Response in fresh context/);
+ assert.equal((await ids())[0],'t1');assert.equal(await page.evaluate(()=>selected),'t1');
  await page.keyboard.press('Control+Shift+k');await page.locator('#thread-switcher-search').fill('10');assert.equal(await page.locator('#thread-switcher-results [role=option]').getAttribute('data-thread-id'),(await ids())[9]);await page.keyboard.press('Escape');
  live=[...fixtures].reverse();live.push({...fixtures[0],id:'new',title:'New task'});await page.waitForTimeout(3300);assert.equal((await ids()).at(-1),'new');assert.equal((await ids())[0],'t1');
  await menu('t1').click();await page.waitForTimeout(3300);assert.equal(await page.getByRole('menuitem',{name:'Move down',exact:true}).evaluate(n=>n===document.activeElement),true);await page.keyboard.press('Escape');assert.equal(await menu('t1').evaluate(n=>n===document.activeElement),true);

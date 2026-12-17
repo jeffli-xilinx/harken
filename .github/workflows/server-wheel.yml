@@ -2,6 +2,7 @@ name: Server wheel
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -18,9 +19,19 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/wheel-env"
           "$RUNNER_TEMP/wheel-env/bin/python" -m pip install build
           "$RUNNER_TEMP/wheel-env/bin/python" -m build --wheel --outdir "$RUNNER_TEMP/wheels"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install "$RUNNER_TEMP"/wheels/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-env/bin/harken-server" --version
+          "$RUNNER_TEMP/wheel-env/bin/harken-server" --help
+          "$RUNNER_TEMP/wheel-env/bin/python" -I -c "from importlib.resources import files; import harken_server; assert (files('harken_server') / 'ui/index.html').is_file(); assert (files('harken_server') / 'ui/app.js').is_file()"
+      - name: Upload source snapshot
+        shell: bash
+        run: git archive --format=tar.gz --prefix=harken/ -o "$RUNNER_TEMP/wheels/harken-source.tar.gz" HEAD
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: harken-server-wheel
-          path: ${{ runner.temp }}/wheels/*.whl
+          path: |
+            ${{ runner.temp }}/wheels/*.whl
+            ${{ runner.temp }}/wheels/harken-source.tar.gz
           if-no-files-found: error
           retention-days: 14

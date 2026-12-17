@@ -30,9 +30,11 @@ The name reflects listening closely, especially understanding the user's speech 
 - Project/thread organization must still refer to the same underlying sessions, not introduce independently copied agent conversations.
 - Provide a searchable thread switcher using Mod+Shift+K in browsers and additionally Mod+K in desktop. A numeric-only query selects the exact displayed thread number, including numbers beyond nine; title/project searches remain available.
 - Freeze the displayed number-to-session mapping while the switcher is open, revalidate the target identity before selection, and preserve drafts when switching.
+- Match T3's desktop MRU thread navigation: Ctrl+Tab toggles the last threads, holding Ctrl cycles a frozen recent list, Ctrl+Shift+Tab reverses, modifier release commits, and Escape cancels. Offer Alt+Q / Alt+Shift+Q in browsers without capturing browser Ctrl+Tab. Keep recency per endpoint and page lifetime, independent of sidebar filters/order; reject stale IDs, preserve drafts, and focus the composer after selection.
 - Allow users to reorder threads with desktop dragging and touch-accessible move controls. Persist custom order per connected host; visible numbering and numbered navigation must follow that order. Reordering a filtered subset must not discard or reorder hidden threads unexpectedly.
 - Support pasting a screenshot into the composer with a removable preview and image-picker fallback. Use a bounded, validated private host upload and a same-session prompt file reference where native attachment input is unavailable; do not claim inline multimodal delivery.
 - Preserve screenshot references with queued prompts, bind uploads to the selected session, and do not auto-submit on paste or change models automatically. Agent image-reading permissions and model vision support still apply.
+- While an agent is working and the composer is empty, replace Send with a square Stop agent control. With a draft or screenshot, retain Send/Queue and offer Stop agent under More. An explicit stop pauses Harken queues, verifies identity, and sends one Escape without retry or claiming cancellation completed. Keyboard Escape and local voice Stop must not become remote interrupts.
 - Detailed remaining management actions and code/diff features are not yet specified.
 
 ### R3. Voice input that works for the user
@@ -64,9 +66,9 @@ The name reflects listening closely, especially understanding the user's speech 
 
 ### R4a. Opt-in hands-free loop
 
-- Browser-session opt-in enables local-provider voice-activity detection, automatic utterance transcription into drafts, and exact voice commands: 'send it', 'discard', and 'stop listening'.
+- Browser-session opt-in enables local-provider voice-activity detection, automatic utterance transcription into drafts, and exact standalone voice commands: 'submit message', 'discard', and 'stop listening'. No wake phrase is required. 'send it', partial phrases, and commands prefixed with 'Hey Harken' or 'Okay Buddy' do not trigger actions.
 - Silence alone ends recording, not agent submission. Only an exact recognized send command may submit the captured same-thread ordinary draft through existing sending/queue safeguards.
-- Pause microphone listening during read-back and resume only while the same hands-free session/thread is still active. Stop/Escape must prevent late callbacks from restarting capture or submitting.
+- Pause microphone listening during read-back and resume only while the same hands-free session/thread is still active. Stop/Escape must prevent late callbacks from restarting capture or submitting. Keep the microphone Stop control usable during startup and transcription; clicking it while hands-free is active turns off the whole loop rather than merely ending a clip.
 - Do not voice-automate approvals, slash commands, model changes, or context management. Initial continuous mode uses local STT only to avoid surprise repeated paid calls.
 - Speech recognition remains fallible; label the mode and current listening/transcribing/speaking state. Do not claim reliable background or locked-phone operation.
 
@@ -139,7 +141,8 @@ The name reflects listening closely, especially understanding the user's speech 
 - Support exact `/clear` for an attached live Claude session through coordinated mode.
 - Typed exact `/clear` sends without an additional confirmation, per the revised user preference. Existing idle/identity/no-retry checks remain; hands-free sending of slash commands stays blocked.
 - Do not delete transcript files or Harken's durable submission journal. Preserve historical records where the underlying CLI does so; clearing context is not deleting history.
-- If `/clear` changes conversation identity, mark the old attachment stale and require explicit selection of the discovered new identity. Do not silently retarget drafts or replay commands.
+- `/clear` clears context only in the existing CLI. Keep the Harken thread, number, saved order, draft, and already displayed history stable without user rebinding.
+- Track an expected clear-induced conversation-ID transition separately from Harken's thread identity. Preserve pane/terminal validation; unrelated process replacements must not silently inherit the thread. Never replay the clear or a previous prompt.
 
 ### R10c. Explicit context compaction
 

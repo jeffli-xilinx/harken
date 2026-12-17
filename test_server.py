@@ -21,6 +21,30 @@ class TranscriptTests(unittest.TestCase):
     def row(self, uid, parent, role, content):
         return {'uuid': uid, 'parentUuid': parent, 'type': role, 'message': {'content': content}}
 
+    def test_command_envelope_is_clean_event(self):
+        text = '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>'
+        result = self.parse([self.row('cmd', None, 'user', text)])
+        self.assertEqual(result['messages'][0]['text'], '/clear')
+        self.assertEqual(result['messages'][0]['kind'], 'command')
+        self.assertEqual(result['messages'][0]['role'], 'system')
+
+    def test_command_envelope_tag_orders_and_strict_boundaries(self):
+        from itertools import permutations
+        fields = ['<command-message>pr</command-message>', '<command-name>/pr</command-name>',
+                  '<command-args>review https://example.com/project/pull/73</command-args>']
+        expected = '/pr review https://example.com/project/pull/73'
+        for tags in permutations(fields):
+            text = ' '.join(tags)
+            result = self.parse([self.row('cmd', None, 'user', text)])
+            self.assertEqual(result['messages'][0]['text'], expected)
+            self.assertEqual(result['messages'][0]['kind'], 'command')
+            self.assertTrue(server.command_envelope(text, expected, allowed_skills={'/pr'}))
+            self.assertFalse(server.command_envelope(text, expected + ' extra', allowed_skills={'/pr'}))
+        text = ' '.join(fields)
+        for invalid in ('Example: ' + text, text + ' extra', text + fields[0], ' '.join(fields[:2]), text.replace('</command-args>', '</wrong>')):
+            self.assertIsNone(server.parse_command_envelope(invalid))
+            self.assertFalse(server.command_envelope(invalid, expected, allowed_skills={'/pr'}))
+
     def test_tool_activity_is_description_not_raw_command(self):
         row = self.row('a', None, 'assistant', [{'type':'tool_use', 'name':'Bash', 'input':{'description':'Run tests', 'command':'private command'}}])
         activity = self.parse([row])['activity']

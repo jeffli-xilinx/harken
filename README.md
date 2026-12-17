@@ -2,9 +2,22 @@
 
 **Speak. Build. Go.**
 
-A lightweight, voice-first window into your coding sessions. Everywhere.
+A super lightweight, voice-first way to orchestrate your coding sessions. Everywhere.
 
-## Developer preview
+- **Voice-first interaction:** dictate prompts, hear responses read aloud, or use
+  opt-in hands-free mode.
+- **Copy and paste screenshots:** copy a screenshot to your clipboard and paste
+  it directly into the composer, preview it, and send it with your prompt. Image
+  file selection is also available.
+- **Your existing terminal sessions:** work with the same live coding-agent
+  sessions, with no replacement agent or copied conversation.
+- **Fast thread navigation:** switch between numbered, searchable, reorderable
+  threads with keyboard shortcuts.
+- **Prompt queues:** line up follow-up work while the coding agent is busy.
+- **Build wherever you are:** use a browser or Windows desktop app, with a compact,
+  phone-friendly web interface for building on the go.
+
+## Developer beta
 
 Harken presents existing Herdr-hosted coding sessions in a browser or Windows
 client. It does not start a replacement agent. The current session adapter
@@ -17,13 +30,20 @@ Start with [Quick Start](docs/quick-start.md) and read
 
 ## Install the Harken server
 
-The published 0.1.0 wheel is an older preview and does not contain all features
-in the current working tree. Do not substitute a nonexistent release URL.
+Download the **0.2.3 beta** server wheel and unsigned Windows installer from the
+[GitHub release](https://github.com/jimw567/harken/releases/tag/v0.2.3). The server
+requires Linux, Python 3.10+, compatible Herdr metadata, and an existing session.
+Install into your preferred Python environment:
 
 ```sh
-python3 -m pip install https://github.com/jimw567/harken/releases/download/v0.1.0/harken_server-0.1.0-py3-none-any.whl
+python3 -m pip install --upgrade https://github.com/jimw567/harken/releases/download/v0.2.3/harken_server-0.2.3-py3-none-any.whl
+harken-server --version
 harken-server --discover
 ```
+
+Windows runs the desktop client, not the Linux session host. The unsigned
+installer may show a Windows trust warning. Read the release notes and verify
+published checksums; use only artifacts from this repository's release.
 
 For a source checkout, use a virtual environment and install with `pip install .`.
 Pillow is required for validated screenshot support in the current source.
@@ -43,7 +63,19 @@ harken-server --discover --enable-send --state-dir "/scratch/$USER/harken-state"
 The server binds only to 127.0.0.1:4317 and prints a private fragment-token URL.
 That token grants access to allowed conversations and enabled actions. Protect
 it and its QR image like a password. The browser stores it only in tab-scoped
-sessionStorage. A restart generates a new token.
+sessionStorage. A restart generates a new token. To reuse an existing browser
+tab, choose Settings > Connection and paste the new token, or click Update token
+in the connection notice after a token rejection (HTTP 401), not a network
+failure. Harken verifies it with the current server and reloads
+the same tab, retaining saved drafts/selection and never replaying prompts.
+Unsaved screenshot previews and page-only history do not survive that reload.
+
+Personal skills are blocked by default. To enable selected skills, create a
+private (mode `0600`) `config.json` inside `--state-dir`, for example
+`{"allowed_skills": ["/pr", "/my-review"]}`, and restart the server. Settings >
+Personal skills shows the loaded whitelist. Built-in restrictions still apply;
+skills cannot be queued. See [command policy](docs/commands.md) for the format,
+limits, and security implications.
 
 **Coordinated control is not atomic safe concurrent control.** Herdr lacks an
 atomic expected-session/draft guard. Avoid simultaneous terminal typing, pane

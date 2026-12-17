@@ -134,7 +134,7 @@ const fixtures = [
       const input = page.locator('#prompt');
       assert((await input.boundingBox()).height <= 50);
       if (width === 390) assert((await input.boundingBox()).width >= 150);
-      assert.equal(await input.getAttribute('placeholder'), 'Message Coding Buddy');
+      assert.equal(await input.getAttribute('placeholder'), '');
       for (const id of ['model-trigger','dict-record','handsfree','send-button']) {
         const control = page.locator('#' + id);
         assert.equal(await control.locator('svg').count(),1);

@@ -11,6 +11,12 @@ class VersionTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         version = tomllib.loads((root / 'pyproject.toml').read_text())['project']['version']
         self.assertEqual(json.loads((root / 'package.json').read_text())['version'], version)
+        npm_lock = json.loads((root / 'package-lock.json').read_text())
+        self.assertEqual(npm_lock['version'], version)
+        self.assertEqual(npm_lock['packages']['']['version'], version)
+        self.assertIn("__version__ = '" + version + "'", (root / '__init__.py').read_text())
+        rust_lock = tomllib.loads((root / 'src-tauri/Cargo.lock').read_text())
+        self.assertEqual(next(p['version'] for p in rust_lock['package'] if p['name'] == 'harken'), version)
         self.assertEqual(json.loads((root / 'src-tauri/tauri.conf.json').read_text())['version'], version)
         self.assertEqual(tomllib.loads((root / 'src-tauri/Cargo.toml').read_text())['package']['version'], version)
         ui = (root / 'ui/app.js').read_text()

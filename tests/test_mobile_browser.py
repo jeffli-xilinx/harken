@@ -4,6 +4,8 @@ import contextlib
 import http.client
 import importlib.util
 import io
+import json
+import tempfile
 from pathlib import Path
 import threading
 import unittest
@@ -63,6 +65,81 @@ class OriginTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'optional harken-server'):
                         server.serve(0, set(), public=public, qr=True)
             listener.assert_not_called()
+
+    def test_disconnected_response_is_not_replied_to_again(self):
+        from unittest.mock import Mock
+        captured = []
+        def capture_handler(address, handler):
+            captured.append(handler)
+            raise RuntimeError('handler captured before binding')
+        with patch.object(server, 'ThreadingHTTPServer', side_effect=capture_handler):
+            with self.assertRaisesRegex(RuntimeError, 'handler captured'):
+                server.serve(0, set())
+        handler_type = captured[0]
+        for stage in ('headers', 'body'):
+            for error in (BrokenPipeError, ConnectionResetError, TimeoutError):
+                with self.subTest(stage=stage, error=error):
+                    handler = handler_type.__new__(handler_type)
+                    handler.send_response = Mock()
+                    handler.send_header = Mock()
+                    handler.end_headers = Mock()
+                    handler.wfile = Mock()
+                    target = handler.end_headers if stage == 'headers' else handler.wfile.write
+                    target.side_effect = error('client disconnected')
+                    handler.reply(200, {'status': 'ok'})
+                    self.assertTrue(handler.close_connection)
+                    handler.send_response.assert_called_once_with(200)
+                    target.assert_called_once()
+                    if stage == 'headers':
+                        handler.wfile.write.assert_not_called()
+
+    def test_skill_policy_is_authenticated_server_configuration(self):
+        original = server.ThreadingHTTPServer
+        original_serve = original.serve_forever
+        ready = threading.Event()
+        captured = []
+        def factory(*args):
+            instance = original(*args); captured.append(instance); return instance
+        def serving(instance):
+            ready.set(); original_serve(instance, poll_interval=0.01)
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'config.json'
+            config.write_text('{"allowed_skills":["/pr","/plugin:review"]}'); config.chmod(0o600)
+            with patch.object(server, 'ThreadingHTTPServer', side_effect=factory), \
+                 patch.object(original, 'serve_forever', serving), \
+                 patch.object(server, 'discover', return_value=[]), \
+                 patch.object(server.secrets, 'token_urlsafe', return_value='fixture-token'), \
+                 patch.object(server.subprocess, 'run', side_effect=AssertionError('No real subprocess')), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                worker = threading.Thread(target=server.serve, args=(0, set()), kwargs={'enable_send':True,'state_dir':directory})
+                worker.start(); self.assertTrue(ready.wait(5))
+                port = captured[0].server_port
+                try:
+                    for authorized in (False, True):
+                        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+                        connection.request('GET', '/api/threads', headers={'Authorization':'Bearer fixture-token'} if authorized else {})
+                        response = connection.getresponse(); body = response.read(); connection.close()
+                        self.assertEqual(response.status, 200 if authorized else 401)
+                        if authorized:
+                            self.assertEqual(json.loads(body)['allowed_skills'], ['/plugin:review','/pr'])
+                            self.assertTrue(json.loads(body)['interrupt_enabled'])
+                        else:
+                            self.assertNotIn(b'/pr', body)
+                    for auth, origin, expected in [(False, None, 401), (True, 'https://foreign.example', 403), (True, f'http://127.0.0.1:{port}', 200)]:
+                        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+                        headers = {'Content-Type':'application/json'}
+                        if auth:
+                            headers['Authorization'] = 'Bearer fixture-token'
+                        if origin:
+                            headers['Origin'] = origin
+                        connection.request('POST', '/api/interrupt', body=json.dumps({'thread':'a'*64,'request_id':'00000000-0000-4000-8000-000000000001'}), headers=headers)
+                        response = connection.getresponse(); body = response.read(); connection.close()
+                        self.assertEqual(response.status, expected)
+                        if expected == 200:
+                            self.assertEqual(json.loads(body)['interrupt']['state'], 'rejected')
+                finally:
+                    captured[0].shutdown(); worker.join(5)
+                    self.assertFalse(worker.is_alive())
 
     def test_real_http(self):
         original = server.ThreadingHTTPServer

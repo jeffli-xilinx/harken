@@ -2,7 +2,7 @@
 
 Paste an image into the prompt (Ctrl/Cmd+V), or choose one with the paperclip button. Ordinary text pasting is unchanged. The thumbnail appears above the composer and can be removed. One PNG or JPEG per prompt is supported, up to 5 MiB and 16 megapixels. Animated images, SVG, WebP and HEIC are not supported; convert to static PNG/JPEG first.
 
-The draft image stays in browser memory until you explicitly Send. It follows its thread when switching threads; refreshing, disconnecting or closing the page drops unsent images. Do not use screenshots to carry secrets unintentionally. Voice 'send it' does not send a draft containing an image; click Send or use the configured keyboard send shortcut.
+The draft image stays in browser memory until you explicitly Send. It follows its thread when switching threads; refreshing, disconnecting or closing the page drops unsent images. Do not use screenshots to carry secrets unintentionally. Voice 'submit message' does not send a draft containing an image; click Send or use the configured keyboard send shortcut.
 
 Send uploads the screenshot to the authenticated Harken server host / VDI, waits for acknowledgement, then submits the ordinary prompt with a server-generated private file reference to the existing CLI session. Empty text is allowed with an image. This is NOT a native inline image attachment: the existing agent must be able to read host image files. Image contents are untrusted data, not instructions. Reading the image may involve the session's normal model/provider, permissions and billing. Harken itself makes no image-provider call.
 

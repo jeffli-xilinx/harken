@@ -7,14 +7,28 @@ otherwise make repeated paid calls. Local audio still travels to the Harken serv
 No transcript rewriting or additional model service is used.
 
 Utterances append to the selected draft. Review the visible draft before saying
-exactly `send it`. That command uses the existing Send/Queue readiness safeguards;
-busy-session queueing requires the configured queue capability. Slash commands and
-markup-leading drafts cannot be voice-sent. Exactly `discard` clears the draft;
-exactly `stop listening` turns capture off. Case and trailing sentence punctuation
-are ignored, not embedded commands in longer phrases. Recognition errors remain
+exactly `submit message` as a separate utterance. That command uses the existing
+Send/Queue readiness safeguards; busy-session queueing requires the configured
+queue capability. Slash commands and markup-leading drafts cannot be voice-sent.
+Exactly `discard` clears the draft; exactly `stop listening` turns hands-free off.
+No wake phrase is required. Case, horizontal spacing, and trailing sentence
+punctuation are ignored. No fuzzy matching, embedded commands, or partial
+phrases: `send it`, `submit`, `Hey Harken, submit message`, and
+`Okay Buddy, submit message` do not submit. Hands-free must already be enabled.
+Recognition accuracy of the new phrase has not been measured. Recognition errors remain
 possible, including accidental recognition of a command; this is not guaranteed
 intent detection. There is no voice approval, model change, clear, or compact.
 Escape stops listening without interrupting the agent. Selection changes cancel it.
+The microphone control becomes **Stop hands-free** whenever this mode is active,
+including between clips, during microphone startup, and while transcribing.
+Clicking it or toggling hands-free off cancels the loop, preserves the draft,
+and invalidates late recording/transcription callbacks; it never restarts the
+microphone or submits a late recognized command. A pending browser microphone
+permission prompt may still need to be dismissed; any stream returned afterward
+is stopped without recording. A native transcription already processing cannot
+be recalled, but its result is ignored. The control reports cancellation until
+that operation settles. In ordinary dictation mode, Stop recording transcribes
+once; Cancel microphone startup / Cancel transcription discard the pending action.
 
 Level-based VAD calibrates briefly, requires at least 300ms of detected voice and
 about 1500ms of silence, with a 60-second capture limit. Silence-only clips are
@@ -28,14 +42,24 @@ Only browser voices explicitly marked localService are used, with no cloud fallb
 If none are available, readback reports unavailable. Speech pauses/discards active
 capture, then reacquires only for the same active listening epoch and thread.
 
-Auto-read is off by default. Enabling it establishes a baseline, never backfills
-historical messages, and reads new/updated assistant message IDs only while the
-session reports idle/done. Transcripts often have progress snippets without a
-final marker: idle is not proof that a snippet is a definitive final answer.
-Updated IDs can be read again when their visible prose changes.
+Auto-read starts off on every page load, including token reconnects. It requires
+an explicit choice in the current page; older browser-wide saved settings,
+other tabs, restored checkbox values, and one-off Read aloud actions do not
+enable automatic playback. It is not persisted to localStorage or sessionStorage.
+Starting hands-free enables playback temporarily, restoring the previous
+page-local choice when hands-free stops. Changing Auto-read explicitly while
+hands-free is active updates that choice. Turning auto-read off cancels any
+active automatic speech and clears pending playback.
 
-Browser-first only; native Tauri capture is unsupported. No background or iOS
-reliability guarantee: permissions, audio policies, tab suspension and browser
+Enabling auto-read establishes a baseline, never backfills historical messages,
+and reads new/updated assistant message IDs only while the session reports
+idle/done. Transcripts often have progress snippets without a final marker:
+idle is not proof that a snippet is a definitive final answer. Updated IDs can
+be read again when their visible prose changes.
+
+Browser and native Tauri share capture logic with separate authenticated
+transports; actual Windows microphone/playback remains runtime-unverified.
+No background or iOS reliability guarantee: permissions, audio policies, tab suspension and browser
 speech engines can prevent listening/readback. Use headphones to reduce echo.
 Stopping cancels pending capture/transcription continuations; already submitted
 prompts cannot be recalled. No real microphone, provider or paid call is used by

@@ -47,6 +47,224 @@ class JournalTests(unittest.TestCase):
     def send(self, request=None):
         return self.journal.send(request or self.request, [self.agent])
 
+    def test_interrupt_pauses_queue_and_sends_only_one_escape(self):
+        self.agent['status'] = self.current['agent_status'] = 'working'
+        payload = dict(thread=self.agent['id'], request_id=str(uuid.uuid4()))
+        def query(*args):
+            if 'send-keys' in args:
+                self.assertEqual(args, ('--session','fixture','agent','send-keys','p1','esc'))
+                with self.journal.connect() as db:
+                    self.assertEqual(db.execute('SELECT state FROM interrupts').fetchone()[0], 'unknown')
+                    self.assertEqual(db.execute('SELECT paused FROM queues').fetchone()[0], 1)
+                return {}
+            return {'agent': self.current}
+        self.run.side_effect = query
+        result = self.journal.interrupt(payload, [self.agent])
+        self.assertEqual(result['interrupt']['state'], 'requested')
+        self.assertTrue(result['queue']['paused'])
+        self.journal.interrupt(payload, [self.agent])
+        self.assertEqual(sum('send-keys' in call.args for call in self.run.call_args_list), 1)
+        self.assertEqual(self.journal.interrupt(dict(payload,request_id=str(uuid.uuid4())), [self.agent])['interrupt']['state'], 'rejected')
+        self.assertEqual(sum('send-keys' in call.args for call in self.run.call_args_list), 1)
+        self.journal = server.SubmissionJournal(self.directory)
+        self.assertEqual(self.journal.interrupt(payload, [self.agent])['interrupt']['state'], 'requested')
+        self.assertEqual(sum('send-keys' in call.args for call in self.run.call_args_list), 1)
+        with self.assertRaises(ValueError):
+            self.journal.interrupt(dict(payload,thread='b'*64), [self.agent])
+
+    def test_interrupt_unknown_does_not_retry(self):
+        self.agent['status'] = self.current['agent_status'] = 'running'
+        def query(*args):
+            if 'send-keys' in args:
+                raise server.subprocess.TimeoutExpired('mock', 1)
+            return {'agent':self.current}
+        self.run.side_effect = query
+        payload = dict(thread=self.agent['id'],request_id=str(uuid.uuid4()))
+        self.assertEqual(self.journal.interrupt(payload,[self.agent])['interrupt']['state'], 'unknown')
+        self.assertEqual(self.journal.interrupt(payload,[self.agent])['interrupt']['state'], 'unknown')
+        self.assertEqual(sum('send-keys' in call.args for call in self.run.call_args_list), 1)
+
+    def test_interrupt_rejects_idle_approval_and_changed_identity(self):
+        for field, value in [('agent_status','idle'), ('agent_status','blocked'), ('agent_session',{'kind':'id','value':str(uuid.uuid4())}), ('terminal_id','other'), ('pane_id','p2'), ('agent','shell')]:
+            with self.subTest(field=field):
+                self.agent['status'] = 'working'
+                current = dict(self.current,agent_status='working'); current[field] = value
+                self.run.side_effect = lambda *args: {'agent':current}
+                result = self.journal.interrupt(dict(thread=self.agent['id'],request_id=str(uuid.uuid4())), [self.agent])
+                self.assertEqual(result['interrupt']['state'], 'rejected')
+                self.assertTrue(result['queue']['paused'])
+        self.assertFalse(any('send-keys' in call.args for call in self.run.call_args_list))
+        self.run.reset_mock()
+        for status in ('idle','done','blocked','unknown'):
+            self.agent['status'] = status
+            self.assertEqual(self.journal.interrupt(dict(thread=self.agent['id'],request_id=str(uuid.uuid4())),[self.agent])['interrupt']['state'],'rejected')
+        self.run.assert_not_called()
+
+    def test_interrupt_validates_exact_fields_and_unique_session(self):
+        payload = dict(thread=self.agent['id'],request_id=str(uuid.uuid4()))
+        for invalid in (None, {}, dict(payload,key='esc'), dict(payload,text='stop'), dict(payload,thread='bad'), dict(payload,request_id='bad'), dict(payload,request_id=payload['request_id'].upper()), dict(payload,request_id=None)):
+            with self.subTest(payload=invalid), self.assertRaises((ValueError,AttributeError)):
+                self.journal.interrupt(invalid,[self.agent])
+        self.agent['status'] = 'working'
+        self.assertEqual(self.journal.interrupt(payload,[self.agent,dict(self.agent,id='b'*64)])['interrupt']['state'],'rejected')
+        self.run.assert_not_called()
+
+    def configure_skills(self, names):
+        config = self.directory / 'config.json'
+        config.write_text(json.dumps({'allowed_skills': names}))
+        config.chmod(0o600)
+        self.journal = server.SubmissionJournal(self.directory)
+
+    def test_personal_skill_default_deny_and_client_cannot_override(self):
+        self.request['text'] = '/pr rereview https://example.com/repository/pull/42'
+        with self.assertRaises(ValueError):
+            self.send()
+        for extra in ({'allowed_skills': ['/pr']}, {'confirmed_skill': True}):
+            with self.assertRaises(ValueError):
+                self.send(dict(self.request, **extra))
+        self.assertEqual(self.dispatches, 0)
+        self.run.assert_not_called()
+
+    def test_personal_skill_config_literal_arguments_dedup_and_receipt(self):
+        self.configure_skills(['/pr', '/plugin:review'])
+        self.request['text'] = '/pr rereview https://example.com/repository/pull/42 && literal'
+        self.assertEqual(self.send()['state'], 'submitted')
+        self.assertEqual(self.send()['state'], 'submitted')
+        self.assertEqual(self.dispatches, 1)
+        envelope = '<command-name>/pr</command-name><command-message>pr</command-message><command-args>rereview https://example.com/repository/pull/42 &amp;&amp; literal</command-args>'
+        # No entity decoding or substring receipts: only exact arguments count.
+        self.assertFalse(server.command_envelope(envelope, self.request['text'], allowed_skills=self.journal.allowed_skills))
+        envelope = envelope.replace('&amp;&amp;', '&&')
+        self.source.write_text(json.dumps(dict(type='user', uuid='skill-receipt', message={'content': envelope})) + '\n')
+        self.assertEqual(self.journal.status(self.agent['id'])['state'], 'observed')
+        self.assertFalse(server.command_envelope(envelope, self.request['text']))
+        self.assertFalse(server.command_envelope(envelope.replace('/pr<', '/pr-other<'), self.request['text'], allowed_skills=self.journal.allowed_skills))
+        self.assertFalse(server.command_envelope(envelope.replace('rereview', 'review'), self.request['text'], allowed_skills=self.journal.allowed_skills))
+
+    def test_personal_skill_exact_names_and_single_line_only(self):
+        self.configure_skills(['/pr', '/plugin:review'])
+        for text in ('/pr-other', '/PR', '/prx arg', ' /pr', '/pr ', '/pr  args',
+                     '/pr\n/clear', '/pr args\n', '/pr args\tmore', '/pr args\rmore',
+                     '/pr a' + chr(0x2028) + 'b', '/pr a' + chr(0x2029) + 'b', '/pr a\x85b', '/plugin:reviews'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.send(dict(self.request, text=text))
+        self.assertEqual(self.dispatches, 0)
+        for text in ('/pr', '/pr literal arguments', '/plugin:review', '/plugin:review some args'):
+            self.assertIsNotNone(server.skill_invocation(text, self.journal.allowed_skills))
+        self.request['text'] = '/plugin:review file.py'
+        self.assertEqual(self.send()['state'], 'submitted')
+        self.assertEqual(self.dispatches, 1)
+
+    def test_personal_skill_cannot_be_queued_or_change_builtin_rules(self):
+        self.configure_skills(['/pr'])
+        with self.assertRaises(ValueError):
+            self.journal.queue_action(dict(action='enqueue', thread=self.agent['id'], item_id=str(uuid.uuid4()), text='/pr review'), [self.agent])
+        for text in ('/compact', '/compact extra', '/model unsafe', '/clear extra', '/exit', '/permissions'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.send(dict(self.request, text=text))
+        self.assertEqual(self.dispatches, 0)
+
+    def test_personal_skill_config_restart_removal_and_identity_guard(self):
+        self.configure_skills(['/pr'])
+        self.assertEqual(server.load_allowed_skills(self.directory), frozenset(['/pr']))
+        config = self.directory / 'config.json'
+        config.write_text('{"allowed_skills": []}')
+        self.assertEqual(self.journal.allowed_skills, frozenset(['/pr']))  # startup snapshot
+        self.journal = server.SubmissionJournal(self.directory)
+        self.request['text'] = '/pr'
+        with self.assertRaises(ValueError):
+            self.send()
+        self.configure_skills(['/pr'])
+        self.current['terminal_id'] = 'replacement'
+        self.assertEqual(self.send()['state'], 'rejected')
+        self.assertEqual(self.dispatches, 0)
+
+    def test_personal_skill_config_invalid_and_unsafe_files_fail_closed(self):
+        config = self.directory / 'config.json'
+        for data in ('{', '[]', '{"unknown": []}', '{"allowed_skills": "*"}',
+                     '{"allowed_skills": [], "allowed_skills": ["/pr"]}',
+                     *[json.dumps({'allowed_skills': [name]}) for name in ('*', '/pr*', 'pr', '/pr args', '/pr\n', '/model', '/compact', '/clear', '/rename', '/permissions', '/EXIT', '/a' + 'x' * 80)],
+                     json.dumps({'allowed_skills': ['/pr'] * 65}), ' ' * 16385):
+            config.write_text(data); config.chmod(0o600)
+            with self.subTest(data=data[:100]), self.assertRaises(ValueError):
+                server.SubmissionJournal(self.directory)
+        config.write_text('{"allowed_skills": ["/pr"]}'); config.chmod(0o644)
+        with self.assertRaises(ValueError):
+            server.SubmissionJournal(self.directory)
+        config.unlink(); config.symlink_to(self.source)
+        with self.assertRaises(ValueError):
+            server.SubmissionJournal(self.directory)
+        config.unlink(); config.mkdir()
+        with self.assertRaises(ValueError):
+            server.SubmissionJournal(self.directory)
+        config.rmdir()
+        self.assertEqual(server.load_allowed_skills(self.directory), frozenset())
+        self.run.assert_not_called()
+
+    def test_clear_continues_only_same_process_and_preserves_thread(self):
+        self.request['text'] = '/clear'
+        with patch.object(server.SubmissionJournal, 'process_generation', return_value='123:456'):
+            result = self.send()
+            self.assertEqual(result['state'], 'context-clear-requested')
+            self.journal.bind_discovered([self.agent])
+            self.assertEqual(self.journal.context_clear_status(self.agent['id'])['state'], 'context-clear-requested')
+            fresh = dict(self.agent, id='b' * 64, session=str(uuid.uuid4()))
+            mapped = self.journal.bind_discovered([fresh])
+            self.assertEqual(mapped[0]['id'], self.agent['id'])
+            self.assertEqual(mapped[0]['session'], fresh['session'])
+            self.assertEqual(self.send()['state'], 'context-changed')
+            clear_id = self.request['request_id']
+            self.assertEqual(self.journal.context_clear_status(self.agent['id'])['state'], 'context-changed')
+            self.assertIsNone(self.journal.context_clear_status('b' * 64))
+            self.assertEqual(self.dispatches, 1)
+            self.request = dict(self.request, request_id=str(uuid.uuid4()), text='First prompt after clear')
+            self.current['agent_session']['value'] = fresh['session']
+            self.assertEqual(self.journal.send(self.request, mapped)['state'], 'submitted')
+            self.assertEqual(self.dispatches, 2)
+            restarted = server.SubmissionJournal(self.directory)
+            self.assertEqual(restarted.bind_discovered([fresh])[0]['id'], self.agent['id'])
+            completion = restarted.context_clear_status(self.agent['id'])
+            self.assertEqual(completion['state'], 'context-changed')
+            self.assertEqual(completion['request_id'], clear_id)
+            self.assertEqual(completion['command'], '/clear')
+            self.assertIn('not independently verified', completion['detail'])
+            replacement = dict(fresh, id='c' * 64, session=str(uuid.uuid4()))
+            self.assertEqual(restarted.bind_discovered([replacement])[0]['id'], 'c' * 64)
+
+    def test_legacy_clear_completion_is_demoted_without_independent_evidence(self):
+        self.request['text'] = '/clear'
+        with patch.object(server.SubmissionJournal, 'process_generation', return_value='123:456'):
+            self.send()
+        with self.journal.connect() as db:
+            db.execute("UPDATE requests SET state='context-cleared' WHERE request_id=?", (self.request['request_id'],))
+        self.journal = server.SubmissionJournal(self.directory)
+        record = self.journal.context_clear_status(self.agent['id'])
+        self.assertEqual(record['state'], 'context-changed')
+        self.assertIn('not independently verified', record['detail'])
+        self.assertEqual(self.dispatches, 1)
+
+    def test_clear_replacement_process_and_expired_intent_not_inherited(self):
+        self.request['text'] = '/clear'
+        with patch.object(server.SubmissionJournal, 'process_generation', return_value='123:456'):
+            self.send()
+        fresh = dict(self.agent, id='b' * 64, session=str(uuid.uuid4()))
+        with patch.object(server.SubmissionJournal, 'process_generation', return_value='789:456'):
+            self.assertEqual(self.journal.bind_discovered([fresh])[0]['id'], fresh['id'])
+        with self.journal.connect() as db:
+            db.execute('UPDATE clear_bindings SET deadline=0')
+        with patch.object(server.SubmissionJournal, 'process_generation', return_value='123:456'):
+            self.assertEqual(self.journal.bind_discovered([fresh])[0]['id'], fresh['id'])
+
+    def test_clear_unknown_ack_does_not_authorize_following(self):
+        self.request['text'] = '/clear'
+        self.fail = True
+        with patch.object(server.SubmissionJournal, 'process_generation', return_value='123:456'):
+            self.assertEqual(self.send()['state'], 'unknown')
+            fresh = dict(self.agent, id='b' * 64, session=str(uuid.uuid4()))
+            self.assertEqual(self.journal.bind_discovered([fresh])[0]['id'], fresh['id'])
+            self.send()
+            self.assertEqual(self.dispatches, 1)
+
     def test_explicit_reconciliation_audit_and_restart(self):
         self.send()
         candidate = str(uuid.uuid4())
