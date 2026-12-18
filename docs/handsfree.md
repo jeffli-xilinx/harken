@@ -84,6 +84,10 @@ that response with the local voice instead. Each call is paid gateway usage.
 Voice settings has a "Voice" picker next to "Read-back voice". With the local engine it lists this
 device's voices; with the gateway engine it lists the voices the server host allows
 (`voice` and `voices` in `state-dir/config.json`, see `docs/dictation.md`). The choice is remembered per
-engine on this device. "Play sample" speaks a short test sentence in the selected voice; with the
+engine on this device. Local voices are ranked, not listed alphabetically: downloaded Premium, Enhanced and Siri
+voices first, then well-known natural voices such as Samantha, and novelty and robotic voices (Albert, Bad News,
+Zarvox and the like) last, so the default sounds natural. On macOS, more natural voices can be downloaded in System
+Settings > Accessibility > Spoken Content > System Voice > Manage Voices; they appear in the picker after the app is
+restarted. "Play sample" speaks a short test sentence in the selected voice; with the
 gateway engine that is one gateway call (the sample sentence is sent to the gateway), and it is disabled
 while hands-free is on because the microphone would hear it.

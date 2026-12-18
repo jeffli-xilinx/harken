@@ -2372,10 +2372,26 @@ function updateSpeechEngine() {
 let localVoicePref = null, gatewayVoicePref = null, sampling = false;
 try { localVoicePref = localStorage.getItem('harken.localVoice') || null; gatewayVoicePref = localStorage.getItem('harken.gatewayVoice') || null; } catch {}
 const SAMPLE_TEXT = 'Hello, this is a sample of this voice.';
-function localVoices() { return (window.speechSynthesis?.getVoices() || []).filter(v => v.localService === true); }
+// The system lists voices alphabetically, which puts novelty voices ("Albert", "Bad News", "Bells") first and made
+// read-back sound unnatural. Rank them instead: downloaded Premium/Enhanced/Siri voices, then well-known natural
+// English voices, then the rest; novelty and robotic voices last.
+const NATURAL_VOICES = /^(ava|allison|samantha|zoe|evan|nathan|tom|susan|serena|daniel|karen|moira|tessa|kate|oliver|stephanie|isha|lee|matilda|jamie|aaron|nicky|noelle)\b/i;
+const NOVELTY_VOICES = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|fred|good news|hysterical|jester|junior|kathy|organ|princess|ralph|superstar|trinoids|whisper|wobble|zarvox)\b/i;
+function voiceScore(v) {
+  const name = v.name || '';
+  let score = /^en[-_](US|GB)\b/i.test(v.lang) ? 10 : /^en\b/i.test(v.lang) ? 6 : 0;
+  if (/premium/i.test(name)) score += 40; else if (/enhanced/i.test(name)) score += 30; else if (/siri/i.test(name)) score += 35;
+  if (NATURAL_VOICES.test(name)) score += 15;
+  if (NOVELTY_VOICES.test(name)) score -= 60;
+  return score;
+}
+function localVoices() {
+  return (window.speechSynthesis?.getVoices() || []).filter(v => v.localService === true)
+    .map((v, i) => ({v, i, score: voiceScore(v)})).sort((a, b) => b.score - a.score || a.i - b.i).map(x => x.v);
+}
 function localVoiceChoice() {
   const voices = localVoices();
-  return voices.find(v => v.voiceURI === localVoicePref) || voices.find(v => v.voiceURI === readbackVoiceUri) || voices.find(v => /^en\b/i.test(v.lang)) || voices[0];
+  return voices.find(v => v.voiceURI === localVoicePref) || voices.find(v => v.voiceURI === readbackVoiceUri) || voices[0];
 }
 function gatewayVoiceChoice() {
   const provider = speechProvider(), voices = provider?.voices || [];
