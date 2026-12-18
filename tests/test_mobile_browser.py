@@ -109,6 +109,7 @@ class OriginTests(unittest.TestCase):
                  patch.object(original, 'serve_forever', serving), \
                  patch.object(server, 'discover', return_value=[]), \
                  patch.object(server.secrets, 'token_urlsafe', return_value='fixture-token'), \
+                 patch.object(server, 'claude_integration_installed', return_value=True), \
                  patch.object(server.subprocess, 'run', side_effect=AssertionError('No real subprocess')), \
                  contextlib.redirect_stdout(io.StringIO()):
                 worker = threading.Thread(target=server.serve, args=(0, set()), kwargs={'enable_send':True,'state_dir':directory})
@@ -157,6 +158,7 @@ class OriginTests(unittest.TestCase):
             with patch.object(server, 'ThreadingHTTPServer', side_effect=factory), \
                  patch.object(original, 'serve_forever', serving), \
                  patch.object(server.secrets, 'token_urlsafe', return_value='test-only-token'), \
+                 patch.object(server, 'claude_integration_installed', return_value=True), \
                  patch.object(server.subprocess, 'run', side_effect=AssertionError('No real subprocess')), \
                  patch.object(server.dictation, 'transcribe', side_effect=AssertionError('No audio')), \
                  contextlib.redirect_stdout(io.StringIO()) as output:

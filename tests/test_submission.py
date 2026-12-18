@@ -179,6 +179,25 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.send()['state'], 'rejected')
         self.assertEqual(self.dispatches, 0)
 
+    def test_voice_gateway_comes_from_owner_only_config_json(self):
+        config = self.directory / 'config.json'
+        self.assertIsNone(server.load_voice_gateway(self.directory))  # no file
+        gateway = {'url': 'wss://gateway.example.com/v1/realtime', 'key': 'private-secret', 'model': 'm-1', 'name': 'Test gateway'}
+        config.write_text(json.dumps({'allowed_skills': ['/pr']})); config.chmod(0o600)
+        self.assertIsNone(server.load_voice_gateway(self.directory))  # no voice_gateway
+        config.write_text(json.dumps({'allowed_skills': ['/pr'], 'voice_gateway': gateway})); config.chmod(0o600)
+        self.assertEqual(server.load_voice_gateway(self.directory), gateway)
+        self.assertEqual(server.load_allowed_skills(self.directory), frozenset({'/pr'}))  # still loads beside it
+        server.SubmissionJournal(self.directory)
+        config.chmod(0o644)  # the key lives here: group/other-readable is refused
+        with self.assertRaises(ValueError): server.load_voice_gateway(self.directory)
+        config.chmod(0o600)
+        for bad in ({**gateway, 'url': 'ws://gateway.example.com/x'}, {**gateway, 'extra': 1}, {'url': gateway['url']}, 'x'):
+            config.write_text(json.dumps({'voice_gateway': bad})); config.chmod(0o600)
+            with self.subTest(bad=str(bad)[:60]), self.assertRaises(ValueError) as error:
+                server.load_voice_gateway(self.directory)
+            self.assertNotIn('private-secret', str(error.exception))
+
     def test_personal_skill_config_invalid_and_unsafe_files_fail_closed(self):
         config = self.directory / 'config.json'
         for data in ('{', '[]', '{"unknown": []}', '{"allowed_skills": "*"}',

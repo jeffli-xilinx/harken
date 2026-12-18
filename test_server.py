@@ -93,5 +93,24 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(found[0]['project'], '/project')
 
 
+class IntegrationCheckTests(unittest.TestCase):
+    def status(self, stdout, returncode=0):
+        result = SimpleNamespace(returncode=returncode, stdout=stdout)
+        with patch.object(server.subprocess, 'run', return_value=result):
+            return server.claude_integration_installed()
+
+    def test_not_installed(self):
+        self.assertFalse(self.status('pi: not installed (/x)\nclaude: not installed (/y)\n'))
+
+    def test_installed(self):
+        self.assertTrue(self.status('claude: current (v10) (/y)\n'))
+
+    def test_unknown_when_missing_or_failing(self):
+        self.assertIsNone(self.status('pi: not installed (/x)\n'))
+        self.assertIsNone(self.status('', returncode=1))
+        with patch.object(server.subprocess, 'run', side_effect=OSError):
+            self.assertIsNone(server.claude_integration_installed())
+
+
 if __name__ == '__main__':
     unittest.main()

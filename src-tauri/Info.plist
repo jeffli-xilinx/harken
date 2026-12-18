@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Harken records your voice for dictation. With on-device dictation the audio stays on this Mac. Otherwise Harken sends recordings to your Harken server for transcription, and the server forwards them to a cloud provider if you select one.</string>
+</dict>
+</plist>

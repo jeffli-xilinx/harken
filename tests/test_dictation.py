@@ -13,6 +13,7 @@ import tempfile
 spec = importlib.util.spec_from_file_location('dictation_test_target', Path(__file__).resolve().parents[1] / 'dictation.py')
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
+GW = d.validate_gateway({'name': 'Test gateway', 'url': 'wss://gateway.example.com/v1/realtime', 'header': 'X-Gateway-Key', 'key': 'private-secret', 'model': 'gpt-realtime-mini'})
 
 
 class DictationTests(unittest.TestCase):
@@ -105,6 +106,136 @@ class DictationTests(unittest.TestCase):
         with patch.dict(os.environ, {'OPENAI_API_KEY': 'private-secret', 'OPENAI_DICTATION_MODEL': 'https://evil.invalid'}, clear=True):
             self.assertNotIn('private-secret', json.dumps(d.providers()))
             with self.assertRaises(d.Unavailable): d.transcribe(self.payload())
+
+
+    def gateway_modules(self, events, sent, connect_calls, fail_connect=False):
+        class FakeWS:
+            async def __aenter__(self): return self
+            async def __aexit__(self, *exc): return False
+            async def send(self, text): sent.append(json.loads(text))
+            async def recv(self): return json.dumps(events.pop(0))
+        def connect(url, **kwargs):
+            connect_calls.append((url, kwargs))
+            if fail_connect: raise RuntimeError('private-secret upstream detail')
+            return FakeWS()
+        return {'websockets': SimpleNamespace(), 'websockets.asyncio': SimpleNamespace(), 'websockets.asyncio.client': SimpleNamespace(connect=connect)}
+
+    def gateway_events(self, transcript='Hello world.', kind='conversation.item.input_audio_transcription.completed'):
+        return [{'type': 'session.created'}, {'type': 'session.updated'}, {'type': 'input_audio_buffer.committed'}, {'type': 'rate_limits.updated'}, {'type': kind, 'transcript': transcript}]
+
+    def test_gateway_listed_only_when_configured_and_hides_key(self):
+        with patch.object(d, '_gateway', None):
+            self.assertEqual([p for p in d.providers()['providers'] if p['id'] == 'gateway'], [])
+            self.assertFalse(d.gateway_available())
+        with patch.object(d, '_gateway', GW), patch.object(d.importlib.util, 'find_spec', return_value=object()):
+            entry = [p for p in d.providers()['providers'] if p['id'] == 'gateway'][0]
+            self.assertTrue(entry['configured']); self.assertEqual(entry['name'], 'Test gateway')
+            self.assertFalse(entry['local']); self.assertTrue(entry['has_cost']); self.assertTrue(entry['handsfree']); self.assertTrue(entry['speech'])
+            self.assertTrue(all('handsfree' not in p for p in d.providers()['providers'] if p['id'] in ('local', 'openai', 'deepgram')))
+            self.assertNotIn('private-secret', json.dumps(d.providers()))
+            self.assertNotIn('gateway.example.com', json.dumps(d.providers()))
+        with patch.object(d, '_gateway', GW), patch.object(d.importlib.util, 'find_spec', return_value=None):
+            self.assertFalse([p for p in d.providers()['providers'] if p['id'] == 'gateway'][0]['configured'])
+        with patch.dict(os.environ, {'GATEWAY_KEY': 'private-secret'}, clear=True), patch.object(d, '_gateway', None):
+            self.assertFalse(d.gateway_available())  # nothing is read from the environment
+
+    def test_gateway_config_validation(self):
+        base = {'url': 'wss://gw.example.com/v1/realtime', 'key': 'private-secret', 'model': 'm-1'}
+        ok = d.validate_gateway(base)
+        self.assertEqual((ok['name'], ok['header'], ok['transcribe_model'], ok['voice'], ok['secret']), ('Voice gateway', 'Authorization', 'whisper-1', 'alloy', 'Bearer private-secret'))
+        self.assertEqual(d.validate_gateway({**base, 'header': 'X-Api-Key'})['secret'], 'private-secret')
+        for bad in ({**base, 'url': 'ws://gw.example.com/x'}, {**base, 'url': 'https://gw.example.com/x'}, {**base, 'url': 'wss://u:p@gw.example.com/x'},
+                    {**base, 'url': 'wss://gw.example.com/x?model=a'}, {**base, 'url': 'wss://gw.example.com/x#f'}, {**base, 'url': 'wss:///x'},
+                    {**base, 'key': 'short'}, {**base, 'key': 'has space in it'}, {**base, 'key': 5}, {**base, 'model': 'bad model'}, {**base, 'model': '../x'},
+                    {**base, 'header': 'Bad Header'}, {**base, 'header': 'X:Y'}, {**base, 'name': ''}, {**base, 'voice': 'a b'}, {**base, 'extra': 1},
+                    {'url': base['url'], 'key': base['key']}, [], 'x', None):
+            with self.assertRaises(ValueError): d.validate_gateway(bad)
+
+    def test_gateway_session_protocol_headers_and_hint_toggle(self):
+        pcm = b'\x01\x00' * 24000
+        for context, expect_hint in ((True, True), (False, False)):
+            sent, calls = [], []
+            with patch.object(d, '_gateway', GW), patch.object(d.importlib.util, 'find_spec', return_value=object()), \
+                 patch.dict('sys.modules', self.gateway_modules(self.gateway_events(' Hello world. '), sent, calls)), patch.object(d, 'decode_pcm16', return_value=pcm), patch.object(d.urllib.request, 'build_opener') as network:
+                p = self.payload(); p['provider'] = 'gateway'; p['context'] = context
+                result = d.transcribe(p)
+            network.assert_not_called()
+            self.assertEqual(result, {'provider': 'gateway', 'model': 'whisper-1', 'context': context, 'text': 'Hello world.'})
+            url, kwargs = calls[0]
+            self.assertEqual(url, 'wss://gateway.example.com/v1/realtime?model=gpt-realtime-mini')
+            self.assertEqual(kwargs['additional_headers'], {'X-Gateway-Key': 'private-secret'})
+            self.assertEqual([e['type'] for e in sent], ['session.update', 'input_audio_buffer.append', 'input_audio_buffer.commit'])  # never a model response
+            transcription = sent[0]['session']['audio']['input']['transcription']
+            self.assertEqual(transcription['model'], 'whisper-1')
+            self.assertEqual(transcription.get('prompt') == 'Harken\nExampleTerm', expect_hint)
+            self.assertIsNone(sent[0]['session']['audio']['input']['turn_detection'])
+            self.assertEqual(base64.b64decode(sent[1]['audio']), pcm)
+
+    def test_gateway_errors_redacted_empty_audio_and_failed_transcription(self):
+        pcm = b'\x01\x00' * 24000
+        with patch.object(d, '_gateway', GW), patch.object(d.importlib.util, 'find_spec', return_value=object()), patch.object(d, 'decode_pcm16', return_value=pcm):
+            p = self.payload(); p['provider'] = 'gateway'
+            sent, calls = [], []
+            with patch.dict('sys.modules', self.gateway_modules([], sent, calls, fail_connect=True)):
+                with self.assertRaises(d.Unavailable) as error: d.transcribe(p)
+            self.assertNotIn('private-secret', str(error.exception)); self.assertEqual(len(calls), 1)
+            sent, calls = [], []
+            with patch.dict('sys.modules', self.gateway_modules(self.gateway_events('x', kind='conversation.item.input_audio_transcription.failed'), sent, calls)):
+                with self.assertRaises(d.Unavailable): d.transcribe(p)
+            sent, calls = [], []
+            events = [{'type': 'session.created'}, {'type': 'error', 'error': {'message': 'private-secret'}}]
+            with patch.dict('sys.modules', self.gateway_modules(events, sent, calls)):
+                with self.assertRaises(d.Unavailable) as error: d.transcribe(p)
+            self.assertNotIn('private-secret', str(error.exception))
+            sent, calls = [], []
+            with patch.object(d, 'decode_pcm16', return_value=b''), patch.dict('sys.modules', self.gateway_modules([], sent, calls)):
+                self.assertEqual(d.transcribe(p)['text'], '')
+            self.assertEqual(calls, [])
+
+    def test_gateway_unconfigured_is_refused_without_network(self):
+        p = self.payload(); p['provider'] = 'gateway'
+        with patch.object(d, '_gateway', None):
+            with self.assertRaises(d.Unavailable): d.transcribe(p)
+
+
+    def test_gateway_speech_returns_wav_and_sends_only_the_text(self):
+        pcm = b'\x02\x00' * 2400
+        events = [{'type': 'session.created'}, {'type': 'session.updated'}, {'type': 'response.created'},
+                  {'type': 'response.output_audio.delta', 'delta': base64.b64encode(pcm[:3000]).decode()},
+                  {'type': 'response.output_audio.delta', 'delta': base64.b64encode(pcm[3000:]).decode()},
+                  {'type': 'response.done', 'response': {'status': 'completed'}}]
+        sent, calls = [], []
+        with patch.object(d, '_gateway', GW), patch.object(d.importlib.util, 'find_spec', return_value=object()), \
+             patch.dict('sys.modules', self.gateway_modules(events, sent, calls)), patch.object(d.urllib.request, 'build_opener') as network:
+            result = d.speak({'provider': 'gateway', 'text': ' Hello there. \n'})
+        network.assert_not_called()
+        self.assertEqual(set(result), {'provider', 'model', 'mime', 'audio_base64'})
+        self.assertEqual(result['mime'], 'audio/wav')
+        wav = base64.b64decode(result['audio_base64'])
+        self.assertEqual(wav[:4], b'RIFF'); self.assertEqual(wav[8:16], b'WAVEfmt '); self.assertEqual(wav[44:], pcm)
+        self.assertEqual(int.from_bytes(wav[24:28], 'little'), 24000); self.assertEqual(int.from_bytes(wav[40:44], 'little'), len(pcm))
+        self.assertEqual(calls[0][1]['additional_headers'], {'X-Gateway-Key': 'private-secret'})
+        self.assertEqual(sent[0]['session']['output_modalities'], ['audio'])
+        self.assertEqual(sent[1]['item']['content'][0]['text'], '<text>Hello there.</text>')
+        self.assertEqual([e['type'] for e in sent], ['session.update', 'conversation.item.create', 'response.create'])
+
+    def test_gateway_speech_validation_and_redacted_failures(self):
+        good = {'provider': 'gateway', 'text': 'Hi'}
+        with patch.object(d, '_gateway', GW), patch.object(d.importlib.util, 'find_spec', return_value=object()):
+            sent, calls = [], []
+            with patch.dict('sys.modules', self.gateway_modules([], sent, calls)):
+                for bad in ({**good, 'provider': 'openai'}, {**good, 'text': ''}, {**good, 'text': '   '}, {**good, 'text': 'x' * 1501}, {**good, 'text': 'a\x00b'}, {**good, 'text': 5}, {**good, 'extra': 1}, {'text': 'Hi'}, 'Hi'):
+                    with self.assertRaises(ValueError): d.speak(bad)
+            self.assertEqual(calls, [])
+            sent, calls = [], []
+            with patch.dict('sys.modules', self.gateway_modules([], sent, calls, fail_connect=True)):
+                with self.assertRaises(d.Unavailable) as error: d.speak(good)
+            self.assertNotIn('private-secret', str(error.exception))
+            events = [{'type': 'session.created'}, {'type': 'session.updated'}, {'type': 'response.done', 'response': {'status': 'completed'}}]
+            with patch.dict('sys.modules', self.gateway_modules(events, [], [])):
+                with self.assertRaises(d.Unavailable): d.speak(good)  # no audio produced
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(d.Unavailable): d.speak(good)
 
 
 if __name__ == '__main__':

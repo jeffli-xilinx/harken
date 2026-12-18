@@ -19,3 +19,10 @@ open = "5"
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tokio = { version = "1", features = ["sync", "time"] }
 url = "2"
+
+# On-device dictation (macOS only): native microphone capture plus local Whisper.
+[target.'cfg(target_os = "macos")'.dependencies]
+base64 = "0.22"
+coreaudio-sys = "0.2"
+cpal = "0.15"
+whisper-rs = "0.16"

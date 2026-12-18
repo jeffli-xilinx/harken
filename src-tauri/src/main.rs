@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod native_stt;
+
 use serde_json::Value;
 use std::{
     net::TcpListener,
@@ -510,8 +512,8 @@ async fn dictation_transcribe(payload: Value, state: tauri::State<'_, Backend>) 
     let audio = payload["audio_base64"].as_str().ok_or("Invalid audio encoding")?;
     let vocabulary = payload["vocabulary"].as_str().ok_or("Invalid vocabulary")?;
     if audio.is_empty() || audio.len() > ((10 * 1024 * 1024 + 2) / 3) * 4
-        || payload["provider"].as_str().map_or(true, |p| !["local", "openai", "deepgram"].contains(&p))
-        || payload["mime"].as_str().map_or(true, |m| !["audio/webm", "audio/mp4", "audio/ogg"].contains(&m))
+        || payload["provider"].as_str().map_or(true, |p| !["local", "openai", "deepgram", "gateway"].contains(&p))
+        || payload["mime"].as_str().map_or(true, |m| !["audio/webm", "audio/mp4", "audio/ogg", "audio/wav"].contains(&m))
         || !payload["context"].is_boolean() || vocabulary.len() > 1000
         || vocabulary.split_whitespace().count() > 80
         || vocabulary.chars().any(|c| c < ' ' && c != '\n') {
@@ -535,6 +537,32 @@ async fn dictation_transcribe(payload: Value, state: tauri::State<'_, Backend>) 
     response.json().await.map_err(|_| "Invalid transcription response; no automatic retry.".into())
 }
 #[tauri::command]
+async fn speech_synthesize(payload: Value, state: tauri::State<'_, Backend>) -> Result<Value, String> {
+    // Read-back through the server's voice gateway provider: bounded text in, WAV out. One fixed
+    // authenticated POST, no redirects, proxy, reconnect or retry; the server validates again.
+    let object = payload.as_object().ok_or("Invalid speech object")?;
+    if object.len() != 2 || !object.contains_key("provider") || !object.contains_key("text") { return Err("Invalid speech fields".into()); }
+    let text = payload["text"].as_str().ok_or("Invalid speech text")?;
+    if payload["provider"].as_str() != Some("gateway") || text.trim().is_empty() || text.chars().count() > 1500
+        || text.chars().any(|c| c < ' ' && c != '\n' && c != '\t') {
+        return Err("Invalid bounded speech request".into());
+    }
+    let body = serde_json::to_vec(&payload).map_err(|_| "Invalid speech JSON")?;
+    let state = state.0.lock().await;
+    let connection = state.as_ref().ok_or("Connect first. Nothing spoken.")?;
+    if connection.child.is_none() { return Err("Disconnected. Reconnect explicitly.".into()); }
+    let port = connection.port;
+    let token = connection.token.clone();
+    drop(state);
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(75)).build().map_err(|_| "Cannot create HTTP client")?;
+    let response = client.post(format!("http://127.0.0.1:{}/api/speech", port))
+        .header(reqwest::header::HOST, "127.0.0.1:4317").bearer_auth(&token).header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body).send().await.map_err(|_| "Read-back not confirmed; no automatic retry.")?;
+    if !response.status().is_success() { return Err("Read-back failed; check the Harken server gateway configuration. No automatic retry.".into()); }
+    response.json().await.map_err(|_| "Invalid read-back response; no automatic retry.".into())
+}
+#[tauri::command]
 async fn upload_attachment(payload: Value, state: tauri::State<'_, Backend>) -> Result<Value, String> {
     let object = payload.as_object().ok_or("Invalid screenshot")?;
     let fields = ["thread", "upload_id", "mime", "data_base64"];
@@ -556,7 +584,9 @@ async fn upload_attachment(payload: Value, state: tauri::State<'_, Backend>) -> 
 fn main() {
     tauri::Builder::default()
         .manage(Backend::default())
-        .invoke_handler(tauri::generate_handler![open_external, app_info, connect, disconnect, get_json, send_prompt, interrupt_agent, model_select, reconcile_submission, queue_action, dictation_transcribe, upload_attachment])
+        .manage(native_stt::Shared::default())
+        .invoke_handler(tauri::generate_handler![open_external, app_info, connect, disconnect, get_json, send_prompt, interrupt_agent, model_select, reconcile_submission, queue_action, dictation_transcribe, speech_synthesize, upload_attachment, native_stt::native_stt_status, native_stt::native_stt_prepare, native_stt::native_stt_start, native_stt::native_stt_stop, native_stt::native_stt_transcribe, native_stt::native_stt_wav, native_stt::native_stt_level, native_stt::native_stt_devices, native_stt::native_stt_set_device, native_stt::native_stt_keep_warm,
+            native_stt::native_stt_discard])
         .build(tauri::generate_context!())
         .expect("Cannot initialize Harken")
         .run(|app, event| {

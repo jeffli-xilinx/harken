@@ -2,8 +2,11 @@
 
 Open Voice settings and results, select a configured local transcription provider,
 then click Start hands-free. Browser microphone permission requires this click.
-Cloud providers remain available for manual dictation only: a continuous loop could
-otherwise make repeated paid calls. Local audio still travels to the Harken server host.
+Cloud providers remain available for manual dictation only, because a continuous
+loop could otherwise make repeated paid calls. The one exception is the `gateway`
+provider, which the server marks as hands-free capable: with it, every phrase you
+speak after hands-free starts is sent to the configured voice gateway until you stop, and
+Harken says so when it starts. Local audio still travels to the Harken server host.
 No transcript rewriting or additional model service is used.
 
 Utterances append to the selected draft. Review the visible draft before saying
@@ -64,3 +67,15 @@ speech engines can prevent listening/readback. Use headphones to reduce echo.
 Stopping cancels pending capture/transcription continuations; already submitted
 prompts cannot be recalled. No real microphone, provider or paid call is used by
 the synthetic browser tests.
+
+## Gateway read-back voice
+
+Read-back normally uses local voices only. When the server has the `gateway`
+provider configured, a "Read-back voice" selector appears in Voice settings with an
+"Voice gateway (cloud: reply text is sent)" choice. With it, the text of each response
+that is read aloud (code blocks and tool output are still skipped, and long replies
+stop after about 6000 characters; the first sentence or two is sent on its own so audio starts after about 2.5 to 4 seconds, and the rest is fetched while it plays) is sent to the voice gateway, which returns spoken
+audio that plays in the page. The choice is remembered on this device; the local voice
+stays the default, and if the gateway call or playback fails Harken says so and reads
+that response with the local voice instead. Each call is paid gateway usage.
+

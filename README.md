@@ -66,6 +66,20 @@ Pillow is required for validated screenshot support in the current source.
 Optional extras are `local-stt` and `qr`. Speech models are separate explicit
 downloads; startup never downloads them automatically.
 
+## Build the macOS desktop app
+
+The desktop client can also be built as an unsigned macOS app (requires Rust
+1.92 or newer, Node 22 and Xcode command line tools). Like the Windows client,
+it connects to a separately started Linux server over SSH.
+
+```sh
+npm ci --ignore-scripts
+npm run desktop:build
+```
+
+The bundle is written to `src-tauri/target/release/bundle/macos/Harken.app`.
+It is not signed or notarized, so Gatekeeper may block it on first launch.
+
 ## Sending and queues
 
 Sending is disabled unless you explicitly start with `--enable-send` and a

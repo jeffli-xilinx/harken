@@ -67,9 +67,68 @@ automatic one.
 This is independently implemented behavior inspired by T3's pinned
 ComposerSpeechButton.tsx and useDictationShortcut.ts, not copied React code.
 
+## On-device dictation (macOS app)
+
+The macOS desktop app records from the Mac microphone itself instead of using the
+web view's microphone. The web view's `MediaRecorder` can start several seconds
+late and lose the beginning of what you say; the native recorder keeps the input
+open (paused, so macOS shows no recording indicator) and starts in a fraction of a
+second. This applies to **every** provider, so recordings sent to a server
+provider also get a clean start. Audio stays in memory in the app; the native
+recorder never writes it to disk.
+
+What happens to the audio then depends on the provider you pick:
+
+- `mac (on-device)`: a local Whisper model (whisper.cpp) transcribes it on this
+  Mac. No audio goes to the Harken server or the cloud.
+- a server provider such as `local`: the app sends the recording to the Harken
+  server as 16 kHz mono WAV, exactly as it would send a web view recording.
+
+Either way the text is added to the selected thread's draft, so you must be
+connected to a Harken server with a thread selected before you can record.
+Hands-free mode and its voice commands (`submit message`, `discard`,
+`stop listening`) also use the native recorder in the app: it reports the live
+input level so a pause of about 1.2 seconds ends each phrase, and with
+`mac (on-device)` every phrase is transcribed on this Mac. Each phrase is
+transcribed after you stop speaking, so on an older Intel Mac expect a second or
+two before a command takes effect. Whisper's non-speech labels such as
+`[BLANK_AUDIO]` are dropped.
+
+**Which microphone.** The app follows the system's default input, so choosing
+AirPods (or any other device) in System Settings or the menu bar works. Voice
+settings also has a Microphone picker to pin a specific input for Harken; the
+choice is remembered on this Mac. A Bluetooth headset microphone needs a few
+seconds to come up the first time macOS opens it (the headset switches to its
+call profile), so the first recording after a quiet period starts slowly: the
+button shows "Starting microphone" and nothing is recorded until audio is really
+flowing. Hands-free keeps the input open between phrases, so only the first start
+waits; Harken stores no audio while it waits for you to speak, and releases the
+microphone when hands-free stops. A built-in or USB microphone starts in about a
+quarter of a second.
+
+Download a model yourself (startup never downloads one) and place it in the
+app's models directory to enable `mac (on-device)`:
+
+```sh
+mkdir -p "$HOME/Library/Application Support/com.harken.desktop/models"
+curl -fL -o "$HOME/Library/Application Support/com.harken.desktop/models/ggml-small.en.bin" \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin
+```
+
+The largest `ggml-*.bin` file in that directory is used; `HARKEN_MAC_WHISPER_MODEL`
+can point to a specific file. Restart the app after adding a model. It is
+selected by default when a model is present. A recording made by the native
+recorder can be transcribed by either kind of provider. A clip recorded in a
+browser cannot be handed to `mac (on-device)`, so switching to it discards such a
+clip; record again. Transcription is CPU-only: larger models
+are more accurate but slower, so on older Intel Macs prefer `small.en` or
+`base.en`. Building it needs `cmake` and Xcode command line tools; set
+`MACOSX_DEPLOYMENT_TARGET=10.15` and `CMAKE_OSX_DEPLOYMENT_TARGET=10.15` with
+older command line tools.
+
 ## Cloud host setup
 
-Set OPENAI_API_KEY and/or DEEPGRAM_API_KEY in the Harken server host environment
+Set OPENAI_API_KEY and/or DEEPGRAM_API_KEY (or see the voice gateway section below) in the Harken server host environment
 before starting server.py. Never put provider keys in browser settings, URLs,
 source files, or shell commands containing literal keys. For example, in Bash:
 
@@ -84,6 +143,55 @@ gpt-4o-transcribe, or gpt-4o-mini-transcribe. DEEPGRAM_DICTATION_MODEL supports
 nova-3 only. Unsupported models disable the provider; endpoints cannot be
 configured. Restart after changing the environment. Old OpenAI model choices
 may be retired by the provider; prefer the current documented default.
+
+## Voice gateway host setup (optional)
+
+The `gateway` provider sends the recording to a realtime speech gateway that you
+configure: any WebSocket endpoint that speaks the OpenAI-style realtime protocol.
+Nothing is built in. The provider appears only when the server's
+`state-dir/config.json` has a `voice_gateway` object; start the server with
+`--state-dir`. The server converts the clip to 24 kHz mono PCM, opens one realtime
+WebSocket session, sends the audio and asks the session's built-in input
+transcription (`transcribe_model`) for the text. It never asks a chat model to
+answer, so it cannot act on what it hears, and results are consistent: having the
+realtime model write the transcript sometimes returned nothing or changed a word,
+which breaks exact voice commands. Vocabulary hints, when enabled, go in as the
+transcription prompt. The realtime `model` is used only for read-back speech (see
+`docs/handsfree.md`). This is a cloud provider: the audio leaves the server host
+for the gateway, and the gateway's pricing and policies apply.
+
+`config.json` must be an owner-only (mode 0600) file, which is also where the key
+lives, so it is never in the repo, browser settings or a command line:
+
+```json
+{
+  "voice_gateway": {
+    "name": "Company gateway",
+    "url": "wss://gateway.example.com/v1/realtime",
+    "header": "X-Api-Key",
+    "key": "<your key>",
+    "model": "gpt-realtime-mini",
+    "transcribe_model": "whisper-1",
+    "voice": "alloy"
+  }
+}
+```
+
+`url`, `key` and `model` are required. `url` must be `wss://` with no credentials or
+query. `header` names the HTTP header that carries the key (default
+`Authorization`, sent as `Bearer <key>`). `name` is the label shown in the app,
+`transcribe_model` defaults to `whisper-1` and `voice` to `alloy`. An invalid
+`voice_gateway` stops the server at startup. The file may also hold `allowed_skills`.
+
+Install the extra packages in the server's environment and restart:
+
+```sh
+pip install 'harken-server[voice-gateway]'   # websockets and av (av is also in local-stt)
+```
+
+The key is sent only in that header to the configured endpoint, redirects are not
+followed, errors never include the key or gateway text, and there is no automatic
+retry. Expect roughly 2 seconds per recording.
 
 ## Use and cost
 
