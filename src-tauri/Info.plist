@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Harken uses the microphone to dictate prompts. Audio is sent only to your Harken server.</string>
+  <string>Harken sends microphone recordings to your Harken server for transcription. If you select a cloud provider, the server forwards audio to that provider.</string>
 </dict>
 </plist>
