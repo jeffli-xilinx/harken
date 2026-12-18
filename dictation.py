@@ -23,7 +23,7 @@ MODELS = {'openai': ('OPENAI_API_KEY', 'OPENAI_DICTATION_MODEL', ('gpt-transcrib
 # docs/dictation.md); the URL, key and models come from there and nowhere else, so the key and audio can only
 # go to the endpoint the host owner configured. Nothing is read from the environment.
 GATEWAY_ID = 'gateway'
-GATEWAY_KEYS = {'name', 'url', 'key', 'header', 'model', 'transcribe_model', 'voice'}
+GATEWAY_KEYS = {'name', 'url', 'key', 'header', 'model', 'transcribe_model', 'voice', 'voices'}
 GATEWAY_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}')
 GATEWAY_TOKEN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,99}')
 GATEWAY_HEADER = re.compile(r'[A-Za-z][A-Za-z0-9-]{0,63}')
@@ -89,12 +89,17 @@ def validate_gateway(spec):
     name = spec.get('name', 'Voice gateway')
     header = spec.get('header', 'Authorization')
     values = {'model': spec['model'], 'transcribe_model': spec.get('transcribe_model', 'whisper-1'), 'voice': spec.get('voice', 'alloy')}
+    extra = spec.get('voices', [])
+    if not isinstance(extra, list) or len(extra) > 32 or any(not isinstance(v, str) or not GATEWAY_TOKEN.fullmatch(v) for v in extra):
+        raise ValueError('voice_gateway voices must be a list of at most 32 voice names')
     if not isinstance(name, str) or not GATEWAY_NAME.fullmatch(name) or not isinstance(header, str) or not GATEWAY_HEADER.fullmatch(header) \
             or any(not isinstance(v, str) or not GATEWAY_TOKEN.fullmatch(v) for v in values.values()):
         raise ValueError('voice_gateway name, header, model, transcribe_model or voice is invalid')
     # An Authorization header carries a bearer token; any other header name carries the key as is.
     secret = 'Bearer ' + key if header.lower() == 'authorization' else key
-    return {'name': name, 'url': url, 'header': header, 'secret': secret, **values}
+    # The default voice first, then any others the host owner allows the app to choose from.
+    voices = list(dict.fromkeys([values['voice'], *extra]))
+    return {'name': name, 'url': url, 'header': header, 'secret': secret, 'voices': voices, **values}
 
 
 def configure_gateway(spec):
@@ -109,7 +114,7 @@ def gateway_available():
 
 def providers():
     cloud = [{'id': name, 'configured': bool(os.environ.get(key)) and os.environ.get(env, models[0]) in models, 'model': os.environ.get(env, models[0]) if os.environ.get(env, models[0]) in models else models[0], 'vocabulary': True, 'local': False, 'has_cost': True} for name, (key, env, models) in MODELS.items()]
-    gateway = [{'id': GATEWAY_ID, 'name': _gateway['name'], 'configured': gateway_available(), 'model': _gateway['transcribe_model'] + ' (voice: ' + _gateway['model'] + ')', 'vocabulary': True, 'local': False, 'has_cost': True, 'handsfree': True, 'speech': True}] if _gateway else []
+    gateway = [{'id': GATEWAY_ID, 'name': _gateway['name'], 'configured': gateway_available(), 'model': _gateway['transcribe_model'] + ' (voice: ' + _gateway['model'] + ')', 'vocabulary': True, 'local': False, 'has_cost': True, 'handsfree': True, 'speech': True, 'voices': _gateway['voices'], 'voice': _gateway['voice']}] if _gateway else []
     return {'providers': [{'id': 'local', 'configured': local_available(), 'model': local_model_label(), 'vocabulary': True, 'local': True, 'has_cost': False}] + cloud + gateway, 'max_audio_bytes': MAX_AUDIO, 'max_recording_seconds': 60}
 
 
@@ -206,7 +211,7 @@ async def _gateway_session(gw, pcm, hints):
                 return transcript.strip()
 
 
-async def _gateway_speech(gw, text):
+async def _gateway_speech(gw, text, voice):
     from websockets.asyncio.client import connect
     # No redirects are followed; the key and text go only to the configured URL.
     async with connect(gw['url'] + '?' + urllib.parse.urlencode({'model': gw['model']}), additional_headers={gw['header']: gw['secret']},
@@ -215,7 +220,7 @@ async def _gateway_speech(gw, text):
             pass
         await ws.send(json.dumps({'type': 'session.update', 'session': {
             'type': 'realtime', 'output_modalities': ['audio'], 'instructions': SPEECH_INSTRUCTIONS,
-            'audio': {'output': {'format': {'type': 'audio/pcm', 'rate': GATEWAY_RATE}, 'voice': gw['voice']}}}}))
+            'audio': {'output': {'format': {'type': 'audio/pcm', 'rate': GATEWAY_RATE}, 'voice': voice}}}}))
         while (await _gateway_receive(ws)).get('type') != 'session.updated':
             pass
         await ws.send(json.dumps({'type': 'conversation.item.create', 'item': {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': '<text>' + text + '</text>'}]}}))
@@ -243,7 +248,7 @@ def wav_bytes(pcm, rate=GATEWAY_RATE):
 
 def speak(payload):
     """Read-back: text in, 24 kHz mono WAV (base64) out. Only the voice gateway can do this; text is never logged."""
-    if not isinstance(payload, dict) or set(payload) != {'provider', 'text'} or payload['provider'] != GATEWAY_ID:
+    if not isinstance(payload, dict) or not {'provider', 'text'} <= set(payload) <= {'provider', 'text', 'voice'} or payload['provider'] != GATEWAY_ID:
         raise ValueError('Invalid speech fields')
     text = payload['text']
     if not isinstance(text, str) or not text.strip() or len(text) > SPEECH_MAX_CHARS or any(ord(c) < 32 and c not in '\n\t' for c in text):
@@ -251,14 +256,18 @@ def speak(payload):
     if not gateway_available():
         raise Unavailable('The voice gateway needs "voice_gateway" in state-dir/config.json plus the websockets package')
     gw = _gateway
+    # Only the default voice or one the host owner listed in config.json can be requested.
+    voice = payload.get('voice', gw['voice'])
+    if not isinstance(voice, str) or voice not in gw['voices']:
+        raise ValueError('Unknown voice')
     try:
-        pcm = asyncio.run(asyncio.wait_for(_gateway_speech(gw, text.strip()), 60))
+        pcm = asyncio.run(asyncio.wait_for(_gateway_speech(gw, text.strip(), voice), 60))
         if not pcm or len(pcm) % 2:
             raise ValueError()
     except Exception:
         # Never echo provider or library error text: it could contain request details or the text.
         raise Unavailable('Speech failed; check host configuration or gateway status. No automatic retry.') from None
-    return {'provider': GATEWAY_ID, 'model': gw['model'], 'mime': 'audio/wav', 'audio_base64': base64.b64encode(wav_bytes(pcm)).decode()}
+    return {'provider': GATEWAY_ID, 'model': gw['model'], 'voice': voice, 'mime': 'audio/wav', 'audio_base64': base64.b64encode(wav_bytes(pcm)).decode()}
 
 
 def transcribe_gateway(audio, vocabulary, context):

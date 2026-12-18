@@ -2207,7 +2207,7 @@ void loadDictationProviders();
 let handsfree = false, voiceEpoch = 0, voiceThread = null, speechEpoch = 0, speaking = false;
 let vadVoice = 0, vadLast = 0, vadNoise = 0.004, vadSampleAt = 0, vadFrames = 0, vadHot = 0;
 const voiceControls = document.createElement('div'); voiceControls.className = 'dictation-controls';
-voiceControls.innerHTML = '<button id="handsfree" type="button" aria-pressed="false">Start hands-free</button><button id="speech-stop" type="button">Stop readback</button><label><input id="auto-read" type="checkbox"> Auto-read new responses (this page, local voice)</label><label id="mic-device-label" hidden>Microphone <select id="mic-device"></select><small id="mic-hint" hidden></small></label><label>Read-back voice <select id="speech-engine"><option value="local">This device (local voice)</option><option value="gateway" disabled>Voice gateway (cloud: reply text is sent)</option></select></label><span id="voice-state" role="status">Stopped</span>';
+voiceControls.innerHTML = '<button id="handsfree" type="button" aria-pressed="false">Start hands-free</button><button id="speech-stop" type="button">Stop readback</button><label><input id="auto-read" type="checkbox"> Auto-read new responses (this page, local voice)</label><label id="mic-device-label" hidden>Microphone <select id="mic-device"></select><small id="mic-hint" hidden></small></label><label>Read-back voice <select id="speech-engine"><option value="local">This device (local voice)</option><option value="gateway" disabled>Voice gateway (cloud: reply text is sent)</option></select></label><label id="speech-voice-label">Voice <select id="speech-voice"></select></label><button id="voice-sample" type="button">Play sample</button><span id="voice-state" role="status">Stopped</span>';
 dictationPanel.append(voiceControls);
 dictMic.after($('handsfree'));
 $('handsfree').after($('speech-stop'));
@@ -2244,6 +2244,7 @@ function voiceState(text) {
   $('handsfree').innerHTML = controlIcon('handsfree');
   $('handsfree').title = text + '. ' + (handsfree ? 'Hands-free ON: speak, pause, review draft, then say "submit message".' : 'Hands-free OFF: ordinary dictation does not execute voice commands.');
   $('speech-stop').hidden = !speaking;
+  updateSampleButton();
 }
 function readableText(node) {
   const copy = node.cloneNode(true);
@@ -2326,8 +2327,7 @@ function stopSpeech(resume = true) {
   if (resume) setTimeout(() => resumeHandsfree(epoch), 300); else voiceState(handsfree ? 'Draft ready' : 'Stopped');
 }
 function speakLocal(text, onComplete = null) {
-  const voices = window.speechSynthesis?.getVoices().filter(v => v.localService === true) || [];
-  const voice = voices.find(v => v.voiceURI === readbackVoiceUri) || voices.find(v => /^en\b/i.test(v.lang)) || voices[0];
+  const voice = localVoiceChoice();
   if (voice) readbackVoiceUri = voice.voiceURI;
   if (!voice || !text || !window.SpeechSynthesisUtterance) { voiceState('Local readback unavailable (no local voice/text)'); return false; }
   readbackNeedsGesture = false;
@@ -2365,7 +2365,41 @@ function updateSpeechEngine() {
   const select = $('speech-engine'); if (!select) return;
   select.querySelector('option[value="gateway"]').disabled = !speechProvider();
   select.value = speechEngine();
+  fillVoices();
 }
+// Voice picker: lists this device's voices for the local engine, or the voices the server host allows for the
+// gateway engine. The choice is remembered per engine on this device.
+let localVoicePref = null, gatewayVoicePref = null, sampling = false;
+try { localVoicePref = localStorage.getItem('harken.localVoice') || null; gatewayVoicePref = localStorage.getItem('harken.gatewayVoice') || null; } catch {}
+const SAMPLE_TEXT = 'Hello, this is a sample of this voice.';
+function localVoices() { return (window.speechSynthesis?.getVoices() || []).filter(v => v.localService === true); }
+function localVoiceChoice() {
+  const voices = localVoices();
+  return voices.find(v => v.voiceURI === localVoicePref) || voices.find(v => v.voiceURI === readbackVoiceUri) || voices.find(v => /^en\b/i.test(v.lang)) || voices[0];
+}
+function gatewayVoiceChoice() {
+  const provider = speechProvider(), voices = provider?.voices || [];
+  return voices.includes(gatewayVoicePref) ? gatewayVoicePref : (provider?.voice || voices[0] || null);
+}
+function fillVoices() {
+  const select = $('speech-voice'); if (!select) return;
+  const gateway = speechEngine() === 'gateway';
+  const choices = gateway ? (speechProvider()?.voices || []).map(v => ({value: v, label: v})) : localVoices().map(v => ({value: v.voiceURI, label: v.name + ' (' + v.lang + ')'}));
+  select.replaceChildren(...choices.map(c => { const option = document.createElement('option'); option.value = c.value; option.textContent = c.label; return option; }));
+  const current = gateway ? gatewayVoiceChoice() : localVoiceChoice()?.voiceURI;
+  if (current) select.value = current;
+  $('speech-voice-label').hidden = !choices.length;
+  updateSampleButton();
+}
+function updateSampleButton() {
+  const button = $('voice-sample'); if (!button) return;
+  const gateway = speechEngine() === 'gateway';
+  button.disabled = sampling || handsfree || !$('speech-voice').options.length;
+  button.textContent = sampling ? 'Playing sample...' : 'Play sample';
+  button.title = handsfree ? 'Stop hands-free first: the microphone would hear the sample.'
+    : gateway ? 'Play a short sample in the selected voice (one gateway call: the sample text is sent to the voice gateway).' : 'Play a short sample in the selected voice on this device.';
+}
+window.speechSynthesis?.addEventListener?.('voiceschanged', () => fillVoices());
 function stopGatewayAudio() {
   if (!gatewayAudio) return;
   const {audio, url, cancel} = gatewayAudio; gatewayAudio = null;
@@ -2387,8 +2421,8 @@ function speechChunks(text) {
   }
   return out.filter(Boolean);
 }
-async function fetchSpeech(text) {
-  const payload = {provider: speechProvider().id, text};
+async function fetchSpeech(text, voice = null) {
+  const payload = {provider: speechProvider().id, text, ...(voice ? {voice} : {})};
   let result;
   if (desktop) result = await invoke('speech_synthesize', {payload});
   else {
@@ -2416,15 +2450,16 @@ function speakGateway(text, onComplete) {
   stopSpeech(false);
   const epoch = voiceEpoch, speech = ++speechEpoch, thread = selected;
   if (handsfree) { dictDeleted++; dictAbort?.abort(); dictStop(); }
+  const voice = gatewayVoiceChoice();
   speaking = true; voiceState('Speaking (gateway voice)');
   void (async () => {
     let played = 0;
     try {
-      let next = fetchSpeech(chunks[0]); next.catch(() => {});
+      let next = fetchSpeech(chunks[0], voice); next.catch(() => {});
       for (let i = 0; i < chunks.length; i++) {
         const blob = await next;
         if (speech !== speechEpoch) return;
-        next = i + 1 < chunks.length ? fetchSpeech(chunks[i + 1]) : null; next?.catch(() => {});
+        next = i + 1 < chunks.length ? fetchSpeech(chunks[i + 1], voice) : null; next?.catch(() => {});
         await playGatewayAudio(blob);
         if (speech !== speechEpoch) return;
         played = i + 1;
@@ -2442,6 +2477,34 @@ function speakGateway(text, onComplete) {
   })();
   return true;
 }
+$('speech-voice').onchange = () => {
+  const value = $('speech-voice').value;
+  if (speechEngine() === 'gateway') { gatewayVoicePref = value; try { localStorage.setItem('harken.gatewayVoice', value); } catch {} }
+  else { localVoicePref = value; readbackVoiceUri = value; try { localStorage.setItem('harken.localVoice', value); } catch {} }
+};
+$('voice-sample').onclick = async () => {
+  if (handsfree || sampling) return;
+  const gateway = speechEngine() === 'gateway';
+  stopSpeech(false);
+  const sample = ++speechEpoch;
+  sampling = true; updateSampleButton();
+  try {
+    if (gateway) {
+      const blob = await fetchSpeech(SAMPLE_TEXT, gatewayVoiceChoice());
+      if (sample === speechEpoch) await playGatewayAudio(blob);
+    } else {
+      const voice = localVoiceChoice();
+      if (!voice || !window.SpeechSynthesisUtterance) throw new Error('no local voice');
+      await new Promise(resolve => {
+        const utterance = new SpeechSynthesisUtterance(SAMPLE_TEXT); utterance.voice = voice;
+        utterance.onend = utterance.onerror = resolve;
+        activeUtterance = utterance; window.speechSynthesis.speak(utterance);
+      });
+      activeUtterance = null;
+    }
+  } catch (error) { voiceResult('Sample failed (' + String(error?.message || error).slice(0, 80) + ').'); }
+  finally { sampling = false; updateSampleButton(); }
+};
 function speakText(text, onComplete = null) { return speechEngine() === 'gateway' ? speakGateway(text, onComplete) : speakLocal(text, onComplete); }
 $('speech-stop').innerHTML = controlIcon('stop');
 $('speech-stop').setAttribute('aria-label', 'Stop readback'); $('speech-stop').title = 'Stop readback';

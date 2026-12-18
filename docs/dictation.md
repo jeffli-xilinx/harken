@@ -172,7 +172,8 @@ lives, so it is never in the repo, browser settings or a command line:
     "key": "<your key>",
     "model": "gpt-realtime-mini",
     "transcribe_model": "whisper-1",
-    "voice": "alloy"
+    "voice": "alloy",
+    "voices": ["alloy", "coral", "sage"]
   }
 }
 ```
@@ -180,7 +181,7 @@ lives, so it is never in the repo, browser settings or a command line:
 `url`, `key` and `model` are required. `url` must be `wss://` with no credentials or
 query. `header` names the HTTP header that carries the key (default
 `Authorization`, sent as `Bearer <key>`). `name` is the label shown in the app,
-`transcribe_model` defaults to `whisper-1` and `voice` to `alloy`. An invalid
+`transcribe_model` defaults to `whisper-1` and `voice` (the default read-back voice) to `alloy`. `voices` is an optional list (at most 32 names) of other voices the app may choose from in its voice picker; the app can request only `voice` or a name in this list, and the valid names are whatever your gateway supports. An invalid
 `voice_gateway` stops the server at startup. The file may also hold `allowed_skills`.
 
 Install the extra packages in the server's environment and restart:

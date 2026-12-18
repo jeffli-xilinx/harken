@@ -541,7 +541,11 @@ async fn speech_synthesize(payload: Value, state: tauri::State<'_, Backend>) -> 
     // Read-back through the server's voice gateway provider: bounded text in, WAV out. One fixed
     // authenticated POST, no redirects, proxy, reconnect or retry; the server validates again.
     let object = payload.as_object().ok_or("Invalid speech object")?;
-    if object.len() != 2 || !object.contains_key("provider") || !object.contains_key("text") { return Err("Invalid speech fields".into()); }
+    if object.keys().any(|k| !["provider", "text", "voice"].contains(&k.as_str())) || !object.contains_key("provider") || !object.contains_key("text") { return Err("Invalid speech fields".into()); }
+    // The optional voice is a plain name; the server only accepts ones the host owner allowed.
+    if let Some(voice) = object.get("voice") {
+        if !voice.as_str().map_or(false, |v| !v.is_empty() && v.len() <= 100 && v.chars().all(|c| c.is_ascii_alphanumeric() || "._:/[]-".contains(c))) { return Err("Invalid voice".into()); }
+    }
     let text = payload["text"].as_str().ok_or("Invalid speech text")?;
     if payload["provider"].as_str() != Some("gateway") || text.trim().is_empty() || text.chars().count() > 1500
         || text.chars().any(|c| c < ' ' && c != '\n' && c != '\t') {

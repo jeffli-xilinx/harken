@@ -144,6 +144,10 @@ class DictationTests(unittest.TestCase):
         ok = d.validate_gateway(base)
         self.assertEqual((ok['name'], ok['header'], ok['transcribe_model'], ok['voice'], ok['secret']), ('Voice gateway', 'Authorization', 'whisper-1', 'alloy', 'Bearer private-secret'))
         self.assertEqual(d.validate_gateway({**base, 'header': 'X-Api-Key'})['secret'], 'private-secret')
+        self.assertEqual(ok['voices'], ['alloy'])
+        self.assertEqual(d.validate_gateway({**base, 'voice': 'sage', 'voices': ['coral', 'sage', 'coral', 'ash']})['voices'], ['sage', 'coral', 'ash'])
+        for bad_voices in ('alloy', [1], ['a b'], ['../x'], ['v%d' % i for i in range(33)]):
+            with self.assertRaises(ValueError): d.validate_gateway({**base, 'voices': bad_voices})
         for bad in ({**base, 'url': 'ws://gw.example.com/x'}, {**base, 'url': 'https://gw.example.com/x'}, {**base, 'url': 'wss://u:p@gw.example.com/x'},
                     {**base, 'url': 'wss://gw.example.com/x?model=a'}, {**base, 'url': 'wss://gw.example.com/x#f'}, {**base, 'url': 'wss:///x'},
                     {**base, 'key': 'short'}, {**base, 'key': 'has space in it'}, {**base, 'key': 5}, {**base, 'model': 'bad model'}, {**base, 'model': '../x'},
@@ -209,7 +213,7 @@ class DictationTests(unittest.TestCase):
              patch.dict('sys.modules', self.gateway_modules(events, sent, calls)), patch.object(d.urllib.request, 'build_opener') as network:
             result = d.speak({'provider': 'gateway', 'text': ' Hello there. \n'})
         network.assert_not_called()
-        self.assertEqual(set(result), {'provider', 'model', 'mime', 'audio_base64'})
+        self.assertEqual(set(result), {'provider', 'model', 'voice', 'mime', 'audio_base64'}); self.assertEqual(result['voice'], 'alloy')
         self.assertEqual(result['mime'], 'audio/wav')
         wav = base64.b64decode(result['audio_base64'])
         self.assertEqual(wav[:4], b'RIFF'); self.assertEqual(wav[8:16], b'WAVEfmt '); self.assertEqual(wav[44:], pcm)
@@ -218,6 +222,23 @@ class DictationTests(unittest.TestCase):
         self.assertEqual(sent[0]['session']['output_modalities'], ['audio'])
         self.assertEqual(sent[1]['item']['content'][0]['text'], '<text>Hello there.</text>')
         self.assertEqual([e['type'] for e in sent], ['session.update', 'conversation.item.create', 'response.create'])
+
+    def test_gateway_speech_voice_must_be_an_allowed_choice(self):
+        events = [{'type': 'session.created'}, {'type': 'session.updated'}, {'type': 'response.created'},
+                  {'type': 'response.output_audio.delta', 'delta': base64.b64encode(b'\x02\x00' * 100).decode()},
+                  {'type': 'response.done', 'response': {'status': 'completed'}}]
+        gw = d.validate_gateway({'url': 'wss://gateway.example.com/v1/realtime', 'key': 'private-secret', 'model': 'm-1', 'voice': 'alloy', 'voices': ['coral']})
+        with patch.object(d, '_gateway', gw), patch.object(d.importlib.util, 'find_spec', return_value=object()):
+            self.assertEqual([p for p in d.providers()['providers'] if p['id'] == 'gateway'][0]['voices'], ['alloy', 'coral'])
+            sent, calls = [], []
+            with patch.dict('sys.modules', self.gateway_modules(events, sent, calls)):
+                result = d.speak({'provider': 'gateway', 'text': 'Hi', 'voice': 'coral'})
+                self.assertEqual(result['voice'], 'coral')
+                self.assertEqual(sent[0]['session']['audio']['output']['voice'], 'coral')
+                for bad in ('shimmer', '', None, 5, ['coral']):
+                    with self.assertRaises(ValueError): d.speak({'provider': 'gateway', 'text': 'Hi', 'voice': bad})
+                with self.assertRaises(ValueError): d.speak({'provider': 'gateway', 'text': 'Hi', 'extra': 1})
+            self.assertEqual(len(calls), 1)  # rejected voices never reached the gateway
 
     def test_gateway_speech_validation_and_redacted_failures(self):
         good = {'provider': 'gateway', 'text': 'Hi'}

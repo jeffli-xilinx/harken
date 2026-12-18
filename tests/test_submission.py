@@ -182,7 +182,7 @@ class JournalTests(unittest.TestCase):
     def test_voice_gateway_comes_from_owner_only_config_json(self):
         config = self.directory / 'config.json'
         self.assertIsNone(server.load_voice_gateway(self.directory))  # no file
-        gateway = {'url': 'wss://gateway.example.com/v1/realtime', 'key': 'private-secret', 'model': 'm-1', 'name': 'Test gateway'}
+        gateway = {'url': 'wss://gateway.example.com/v1/realtime', 'key': 'private-secret', 'model': 'm-1', 'name': 'Test gateway', 'voices': ['alloy', 'coral']}
         config.write_text(json.dumps({'allowed_skills': ['/pr']})); config.chmod(0o600)
         self.assertIsNone(server.load_voice_gateway(self.directory))  # no voice_gateway
         config.write_text(json.dumps({'allowed_skills': ['/pr'], 'voice_gateway': gateway})); config.chmod(0o600)

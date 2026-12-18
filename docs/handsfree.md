@@ -79,3 +79,11 @@ audio that plays in the page. The choice is remembered on this device; the local
 stays the default, and if the gateway call or playback fails Harken says so and reads
 that response with the local voice instead. Each call is paid gateway usage.
 
+## Choosing the read-back voice
+
+Voice settings has a "Voice" picker next to "Read-back voice". With the local engine it lists this
+device's voices; with the gateway engine it lists the voices the server host allows
+(`voice` and `voices` in `state-dir/config.json`, see `docs/dictation.md`). The choice is remembered per
+engine on this device. "Play sample" speaks a short test sentence in the selected voice; with the
+gateway engine that is one gateway call (the sample sentence is sent to the gateway), and it is disabled
+while hands-free is on because the microphone would hear it.
