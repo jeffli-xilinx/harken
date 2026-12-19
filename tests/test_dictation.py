@@ -114,10 +114,15 @@ class DictationTests(unittest.TestCase):
             async def __aexit__(self, *exc): return False
             async def send(self, text): sent.append(json.loads(text))
             async def recv(self): return json.dumps(events.pop(0))
-        def connect(url, **kwargs):
-            connect_calls.append((url, kwargs))
-            if fail_connect: raise RuntimeError('private-secret upstream detail')
-            return FakeWS()
+        class connect:
+            def __init__(self, url, **kwargs):
+                connect_calls.append((url, kwargs))
+                if fail_connect: raise RuntimeError('private-secret upstream detail')
+                self.instances.append(self)
+            instances = []
+            def process_redirect(self, exc): return 'wss://elsewhere.example/'  # the library default follows redirects
+            async def __aenter__(self): return FakeWS()
+            async def __aexit__(self, *exc): return False
         return {'websockets': SimpleNamespace(), 'websockets.asyncio': SimpleNamespace(), 'websockets.asyncio.client': SimpleNamespace(connect=connect)}
 
     def gateway_events(self, transcript='Hello world.', kind='conversation.item.input_audio_transcription.completed'):
@@ -195,6 +200,51 @@ class DictationTests(unittest.TestCase):
             with patch.object(d, 'decode_pcm16', return_value=b''), patch.dict('sys.modules', self.gateway_modules([], sent, calls)):
                 self.assertEqual(d.transcribe(p)['text'], '')
             self.assertEqual(calls, [])
+
+    def test_gateway_connections_never_follow_redirects(self):
+        pcm = b'\x01\x00' * 24000
+        events = [{'type': 'session.created'}, {'type': 'session.updated'}, {'type': 'response.created'},
+                  {'type': 'response.output_audio.delta', 'delta': base64.b64encode(b'\x02\x00' * 100).decode()},
+                  {'type': 'response.done', 'response': {'status': 'completed'}}]
+        modules = self.gateway_modules(self.gateway_events() + events, [], [])
+        connect = modules['websockets.asyncio.client'].connect
+        with patch.object(d, '_gateway', GW), patch.object(d.importlib.util, 'find_spec', return_value=object()), \
+             patch.dict('sys.modules', modules), patch.object(d, 'decode_pcm16', return_value=pcm):
+            p = self.payload(); p['provider'] = 'gateway'
+            d.transcribe(p)
+            d.speak({'provider': 'gateway', 'text': 'Hi'})
+        self.assertEqual(len(connect.instances), 2)  # transcription and read-back
+        for instance in connect.instances:
+            error = RuntimeError('redirect')
+            self.assertIs(instance.process_redirect(error), error)  # refused, never a new URI
+
+    @unittest.skipUnless(importlib.util.find_spec('websockets'), 'websockets is not installed')
+    def test_gateway_redirect_to_another_host_is_refused_without_sending_the_key(self):
+        import asyncio
+        from http import HTTPStatus
+        from websockets.asyncio.server import serve
+        seen = {'origin': [], 'target': []}
+        async def main():
+            def record_target(connection, request):
+                seen['target'].append(request.headers.get('X-Gateway-Key'))
+            target = await serve(lambda ws: None, '127.0.0.1', 0, process_request=record_target)
+            target_port = target.sockets[0].getsockname()[1]
+            def redirect(connection, request):
+                seen['origin'].append(request.headers.get('X-Gateway-Key'))
+                response = connection.respond(HTTPStatus.FOUND, 'moved\n')
+                response.headers['Location'] = 'ws://127.0.0.1:%d/realtime' % target_port
+                return response
+            origin = await serve(lambda ws: None, '127.0.0.1', 0, process_request=redirect)
+            gateway = {**GW, 'url': 'ws://127.0.0.1:%d/realtime' % origin.sockets[0].getsockname()[1]}
+            try:
+                with self.assertRaises(Exception): await asyncio.wait_for(d._gateway_speech(gateway, 'Hi', 'alloy'), 10)
+                with self.assertRaises(Exception): await asyncio.wait_for(d._gateway_session(gateway, b'\x01\x00' * 24000, ''), 10)
+            finally:
+                for srv in (origin, target):
+                    srv.close(); await srv.wait_closed()
+        asyncio.run(main())
+        self.assertEqual(seen['origin'], ['private-secret', 'private-secret'])  # the configured gateway was reached
+        self.assertEqual(seen['target'], [])  # the redirect target never was: no key, audio or text went there
 
     def test_gateway_unconfigured_is_refused_without_network(self):
         p = self.payload(); p['provider'] = 'gateway'

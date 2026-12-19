@@ -174,6 +174,16 @@ def decode_pcm16(audio):
     return bytes(pcm)
 
 
+def _no_redirects(connect):
+    """The websockets client follows redirects by default, resending the handshake headers (the key) to the new
+    host. A redirect from the configured gateway is treated as an error instead: the key, audio and text go only to
+    the URL the host owner configured."""
+    class NoRedirect(connect):
+        def process_redirect(self, exc):
+            return exc
+    return NoRedirect
+
+
 async def _gateway_receive(ws):
     event = json.loads(await ws.recv())
     if not isinstance(event, dict) or event.get('type') == 'error':
@@ -183,6 +193,7 @@ async def _gateway_receive(ws):
 
 async def _gateway_session(gw, pcm, hints):
     from websockets.asyncio.client import connect
+    connect = _no_redirects(connect)
     receive = _gateway_receive
     # No redirects are followed; the key and audio go only to the configured URL.
     async with connect(gw['url'] + '?' + urllib.parse.urlencode({'model': gw['model']}), additional_headers={gw['header']: gw['secret']},
@@ -213,6 +224,7 @@ async def _gateway_session(gw, pcm, hints):
 
 async def _gateway_speech(gw, text, voice):
     from websockets.asyncio.client import connect
+    connect = _no_redirects(connect)
     # No redirects are followed; the key and text go only to the configured URL.
     async with connect(gw['url'] + '?' + urllib.parse.urlencode({'model': gw['model']}), additional_headers={gw['header']: gw['secret']},
                        max_size=4 * 1024 * 1024, open_timeout=15) as ws:

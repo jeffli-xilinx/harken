@@ -2488,7 +2488,12 @@ function speakGateway(text, onComplete) {
       speaking = false; $('speech-stop').hidden = true; stopGatewayAudio();
       voiceResult('Gateway voice failed (' + String(error?.message || error).slice(0, 80) + '). Using the local voice for this response.');
       // Continue with the local voice from the piece that failed; never re-read what was already spoken.
-      speakLocal(chunks.slice(played).join(' ') || text, onComplete);
+      if (!speakLocal(chunks.slice(played).join(' ') || text, onComplete) && handsfree && selected === thread && epoch === voiceEpoch) {
+        // No local voice to continue with: read-back stopped the microphone, so resume the same hands-free loop
+        // instead of leaving it on with nothing capturing.
+        voiceResult('Gateway voice failed and this device has no local voice, so the response was not read. Still listening.');
+        setTimeout(() => resumeHandsfree(epoch), 300);
+      }
     }
   })();
   return true;
