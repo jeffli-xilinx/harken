@@ -81,7 +81,7 @@ const desktop = Boolean(window.__TAURI__?.core?.invoke);
 const invoke = (command, args) => {
   // The native_stt_* commands run entirely on this Mac and never touch the Harken server, so they
   // are not gated on the server version check.
-  if (!['app_info', 'connect', 'disconnect', 'get_json', 'open_external', 'native_stt_status', 'native_stt_prepare', 'native_stt_start', 'native_stt_stop', 'native_stt_transcribe', 'native_stt_wav', 'native_stt_level', 'native_stt_devices', 'native_stt_set_device', 'native_stt_keep_warm', 'native_stt_discard'].includes(command) && (!compatibilityChecked || compatibilityError)) return Promise.reject(new Error(compatibilityError || 'Verify matching Harken versions first.'));
+  if (!['app_info', 'connect', 'disconnect', 'get_json', 'open_external', 'native_stt_status', 'native_stt_prepare', 'native_stt_start', 'native_stt_stop', 'native_stt_transcribe', 'native_stt_wav', 'native_stt_level', 'native_stt_devices', 'native_stt_set_device', 'native_stt_keep_warm', 'native_stt_discard', 'native_voices', 'native_speak', 'native_speak_stop'].includes(command) && (!compatibilityChecked || compatibilityError)) return Promise.reject(new Error(compatibilityError || 'Verify matching Harken versions first.'));
   return window.__TAURI__.core.invoke(command, args);
 };
 let desktopConnected = false, connectedTarget = '';
@@ -2166,6 +2166,7 @@ async function loadMicDevices() {
 async function loadNativeProvider() {
   nativeProvider = null; nativeRecorder = false;
   if (!desktop) return;
+  void loadNativeVoices(); // system voices (Enhanced/Premium included); listing is slow, so never awaited here
   try {
     const status = await invoke('native_stt_status');
     // Open the microphone ahead of time (paused, not capturing) so pressing record starts instantly.
@@ -2216,7 +2217,7 @@ $('mic-device').onchange = async () => {
   try { await invoke('native_stt_set_device', {name: name || null}); try { localStorage.setItem('harken.micDevice', name); } catch {} $('dict-status').textContent = name ? 'Microphone set to ' + name + '.' : 'Microphone set to automatic.'; }
   catch (error) { $('dict-status').textContent = String(error.message || error || 'Cannot change the microphone.'); }
 };
-dictationPanel.addEventListener('toggle', () => { if (dictationPanel.open && !dictRecorder) void loadMicDevices(); });
+dictationPanel.addEventListener('toggle', () => { if (dictationPanel.open && !dictRecorder) void loadMicDevices(); if (dictationPanel.open && !speaking && !sampling) void loadNativeVoices(); });
 const readSnapshots = new Map(), readSpoken = new Map();
 const voiceFeedback = document.createElement('div'); voiceFeedback.id = 'voice-feedback';
 voiceFeedback.setAttribute('role', 'status'); voiceFeedback.hidden = true;
@@ -2323,12 +2324,37 @@ function stopSpeech(resume = true) {
   }
   stopGatewayAudio();
   speechEpoch++; speaking = false; $('speech-stop').hidden = true; window.speechSynthesis?.cancel();
+  if (nativeVoiceList.length) void invoke('native_speak_stop').catch(() => {});
   const epoch = voiceEpoch;
   if (resume) setTimeout(() => resumeHandsfree(epoch), 300); else voiceState(handsfree ? 'Draft ready' : 'Stopped');
 }
-function speakLocal(text, onComplete = null) {
-  const voice = localVoiceChoice();
-  if (voice) readbackVoiceUri = voice.voiceURI;
+// Native system voice (macOS app): Enhanced/Premium voices the web view cannot see, spoken by the system through the
+// native bridge. Mirrors speakLocal's flow; stopSpeech() stops it.
+function speakNative(text, choice, onComplete) {
+  readbackNeedsGesture = false;
+  stopSpeech(false);
+  const epoch = voiceEpoch, speech = ++speechEpoch, thread = selected;
+  if (handsfree) { dictDeleted++; dictAbort?.abort(); dictStop(); }
+  speaking = true; voiceState('Speaking');
+  invoke('native_speak', {voice: choice.name, text}).then(() => {
+    if (speech !== speechEpoch) return;
+    speaking = false; $('speech-stop').hidden = true;
+    onComplete?.(); automaticSpeech = null;
+    if (selected === thread) setTimeout(() => resumeHandsfree(epoch), 300);
+  }).catch(error => {
+    if (speech !== speechEpoch) return;
+    speaking = false; $('speech-stop').hidden = true;
+    voiceResult('System voice failed (' + String(error?.message || error).slice(0, 80) + '). Trying this device\'s basic voice.');
+    // Continue with a basic voice if there is one; otherwise keep hands-free listening instead of stranding it.
+    if (!speakLocal(text, onComplete, false) && handsfree && selected === thread && epoch === voiceEpoch) setTimeout(() => resumeHandsfree(epoch), 300);
+  });
+  return true;
+}
+function speakLocal(text, onComplete = null, allowNative = true) {
+  const choice = localVoiceChoice(allowNative);
+  if (choice) readbackVoiceUri = choice.id;
+  if (choice?.native && text) return speakNative(text, choice, onComplete);
+  const voice = choice?.voice;
   if (!voice || !text || !window.SpeechSynthesisUtterance) { voiceState('Local readback unavailable (no local voice/text)'); return false; }
   readbackNeedsGesture = false;
   stopSpeech(false);
@@ -2385,13 +2411,26 @@ function voiceScore(v) {
   if (NOVELTY_VOICES.test(name)) score -= 60;
   return score;
 }
-function localVoices() {
-  return (window.speechSynthesis?.getVoices() || []).filter(v => v.localService === true)
-    .map((v, i) => ({v, i, score: voiceScore(v)})).sort((a, b) => b.score - a.score || a.i - b.i).map(x => x.v);
+// In the macOS app the system lists every installed voice (including Enhanced and Premium ones the web view hides), so
+// those are used when available; otherwise the web view's own local voices.
+let nativeVoiceList = [];
+async function loadNativeVoices() {
+  if (!desktop) return;
+  try {
+    const result = await invoke('native_voices');
+    nativeVoiceList = Array.isArray(result?.voices) ? result.voices.filter(v => typeof v?.name === 'string' && typeof v?.lang === 'string') : [];
+  } catch { nativeVoiceList = []; }
+  fillVoices();
 }
-function localVoiceChoice() {
-  const voices = localVoices();
-  return voices.find(v => v.voiceURI === localVoicePref) || voices.find(v => v.voiceURI === readbackVoiceUri) || voices[0];
+function localVoices(allowNative = true) {
+  const entries = allowNative && nativeVoiceList.length
+    ? nativeVoiceList.map(v => ({id: 'native:' + v.name, name: v.name, lang: v.lang, native: true}))
+    : (window.speechSynthesis?.getVoices() || []).filter(v => v.localService === true).map(v => ({id: v.voiceURI, name: v.name, lang: v.lang, voice: v}));
+  return entries.map((v, i) => ({v, i, score: voiceScore(v)})).sort((a, b) => b.score - a.score || a.i - b.i).map(x => x.v);
+}
+function localVoiceChoice(allowNative = true) {
+  const voices = localVoices(allowNative);
+  return voices.find(v => v.id === localVoicePref) || voices.find(v => v.id === readbackVoiceUri) || voices[0];
 }
 function gatewayVoiceChoice() {
   const provider = speechProvider(), voices = provider?.voices || [];
@@ -2400,9 +2439,9 @@ function gatewayVoiceChoice() {
 function fillVoices() {
   const select = $('speech-voice'); if (!select) return;
   const gateway = speechEngine() === 'gateway';
-  const choices = gateway ? (speechProvider()?.voices || []).map(v => ({value: v, label: v})) : localVoices().map(v => ({value: v.voiceURI, label: v.name + ' (' + v.lang + ')'}));
+  const choices = gateway ? (speechProvider()?.voices || []).map(v => ({value: v, label: v})) : localVoices().map(v => ({value: v.id, label: v.name + ' (' + v.lang + ')'}));
   select.replaceChildren(...choices.map(c => { const option = document.createElement('option'); option.value = c.value; option.textContent = c.label; return option; }));
-  const current = gateway ? gatewayVoiceChoice() : localVoiceChoice()?.voiceURI;
+  const current = gateway ? gatewayVoiceChoice() : localVoiceChoice()?.id;
   if (current) select.value = current;
   $('speech-voice-label').hidden = !choices.length;
   updateSampleButton();
@@ -2514,14 +2553,17 @@ $('voice-sample').onclick = async () => {
       const blob = await fetchSpeech(SAMPLE_TEXT, gatewayVoiceChoice());
       if (sample === speechEpoch) await playGatewayAudio(blob);
     } else {
-      const voice = localVoiceChoice();
-      if (!voice || !window.SpeechSynthesisUtterance) throw new Error('no local voice');
-      await new Promise(resolve => {
-        const utterance = new SpeechSynthesisUtterance(SAMPLE_TEXT); utterance.voice = voice;
-        utterance.onend = utterance.onerror = resolve;
-        activeUtterance = utterance; window.speechSynthesis.speak(utterance);
-      });
-      activeUtterance = null;
+      const choice = localVoiceChoice();
+      if (choice?.native) await invoke('native_speak', {voice: choice.name, text: SAMPLE_TEXT});
+      else {
+        if (!choice?.voice || !window.SpeechSynthesisUtterance) throw new Error('no local voice');
+        await new Promise(resolve => {
+          const utterance = new SpeechSynthesisUtterance(SAMPLE_TEXT); utterance.voice = choice.voice;
+          utterance.onend = utterance.onerror = resolve;
+          activeUtterance = utterance; window.speechSynthesis.speak(utterance);
+        });
+        activeUtterance = null;
+      }
     }
   } catch (error) { voiceResult('Sample failed (' + String(error?.message || error).slice(0, 80) + ').'); }
   finally { sampling = false; updateSampleButton(); }

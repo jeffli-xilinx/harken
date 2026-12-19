@@ -82,7 +82,7 @@ that response with the local voice instead. Each call is paid gateway usage.
 ## Choosing the read-back voice
 
 Voice settings has a "Voice" picker next to "Read-back voice". With the local engine it lists this
-device's voices; with the gateway engine it lists the voices the server host allows
+device's voices (in the macOS app, every voice the system has, including Enhanced and Premium ones, which the web view cannot see; see below); with the gateway engine it lists the voices the server host allows
 (`voice` and `voices` in `state-dir/config.json`, see `docs/dictation.md`). The choice is remembered per
 engine on this device. Local voices are ranked, not listed alphabetically: downloaded Premium, Enhanced and Siri
 voices first, then well-known natural voices such as Samantha, and novelty and robotic voices (Albert, Bad News,
@@ -91,3 +91,13 @@ Settings > Accessibility > Spoken Content > System Voice > Manage Voices; they a
 restarted. "Play sample" speaks a short test sentence in the selected voice; with the
 gateway engine that is one gateway call (the sample sentence is sent to the gateway), and it is disabled
 while hands-free is on because the microphone would hear it.
+
+### Enhanced and Premium voices on macOS
+
+The macOS app asks the system for its installed voices and speaks with the system `say` tool, so voices you download
+in System Settings > Accessibility > Spoken Content > System Voice > Manage Voices (for example "Nathan (Enhanced)")
+appear in the picker, ranked first. The list is refreshed when you open Voice settings, so a voice downloaded while the
+app is running shows up without a restart. The reply text goes to `say` on standard input; it never leaves the Mac and
+is not written to disk. If the system voice fails, Harken falls back to the web view's basic voice. Other platforms
+have no native bridge: they use the web view's own list (Windows' WebView2 already lists the installed Windows
+voices).

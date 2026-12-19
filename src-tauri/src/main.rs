@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod native_stt;
+mod native_voice;
 
 use serde_json::Value;
 use std::{
@@ -589,8 +590,9 @@ fn main() {
     tauri::Builder::default()
         .manage(Backend::default())
         .manage(native_stt::Shared::default())
+        .manage(native_voice::Shared::default())
         .invoke_handler(tauri::generate_handler![open_external, app_info, connect, disconnect, get_json, send_prompt, interrupt_agent, model_select, reconcile_submission, queue_action, dictation_transcribe, speech_synthesize, upload_attachment, native_stt::native_stt_status, native_stt::native_stt_prepare, native_stt::native_stt_start, native_stt::native_stt_stop, native_stt::native_stt_transcribe, native_stt::native_stt_wav, native_stt::native_stt_level, native_stt::native_stt_devices, native_stt::native_stt_set_device, native_stt::native_stt_keep_warm,
-            native_stt::native_stt_discard])
+            native_stt::native_stt_discard, native_voice::native_voices, native_voice::native_speak, native_voice::native_speak_stop])
         .build(tauri::generate_context!())
         .expect("Cannot initialize Harken")
         .run(|app, event| {

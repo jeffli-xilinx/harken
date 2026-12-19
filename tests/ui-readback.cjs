@@ -29,7 +29,7 @@ async function scenario(browser, base, native) {
     window.AudioContext = class {constructor(){this.state='running';}createAnalyser(){return {fftSize:256,getByteTimeDomainData(array){array.fill(128);}};}createMediaStreamSource(){return {connect(){}};}resume(){return Promise.resolve();}close(){return Promise.resolve();}};
   });
   if (native) {
-    await context.exposeFunction('fixtureInvoke', async (command,args) => {if(command==='native_stt_status')throw Error('Native dictation is outside this fixture');
+    await context.exposeFunction('fixtureInvoke', async (command,args) => {if(command==='native_stt_status'||command==='native_voices')throw Error('Native dictation and voices are outside this fixture');
       if (command === 'app_info') return {version:'0.2.2',protocol_version:1};
       if (command === 'connect') return {};
       if (command === 'get_json') return fixture(args.path);
